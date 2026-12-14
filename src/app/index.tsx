@@ -1,0 +1,646 @@
+// Tela inicial do Cash Commit: total do mes, botao grande "+" que
+// abre a janelinha de comitar movimentacao (valor, entrada/saida,
+// descricao, categoria) e a lista de movimentacoes recentes.
+// Sem graficos/balancos por enquanto (pedido do Caio).
+//
+// Dados: AsyncStorage sempre (sem login funciona local). Com login
+// STOIC, o sync JSON do stoic-kit sobe o mesmo conteudo como
+// data.json na conta; servidor mais novo de outro aparelho vira
+// aviso de conflito aqui, nunca sobrescreve em silencio.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  StoicAccount,
+  useStoic,
+  useStoicData,
+  useStoicTheme,
+  type StoicSection,
+  type ThemeColors,
+} from "stoic-kit";
+import { useI18n, type LanguagePreference } from "../lib/i18n";
+import { loadCashData, loadTransactions, saveTransactions } from "../lib/storage";
+import {
+  CATEGORIES,
+  formatMoney,
+  makeTransaction,
+  monthTotals,
+  parseAmountToCents,
+  sanitizeCashData,
+  sortTransactions,
+  type CashData,
+  type CategoryId,
+  type Transaction,
+  type TransactionType,
+} from "../lib/transactions";
+
+type OpenModal = "commit" | "menu" | StoicSection | null;
+
+export default function Index() {
+  const { colors, fontFamily, isDark, toggleTheme } = useStoicTheme();
+  const { language, preference: languagePreference, setPreference, t } =
+    useI18n();
+  const { signedIn, username } = useStoic();
+  const styles = useMemo(
+    () => makeStyles(colors, fontFamily),
+    [colors, fontFamily],
+  );
+
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [modal, setModal] = useState<OpenModal>(null);
+
+  // Formulario do commit
+  const [amount, setAmount] = useState("");
+  const [type, setType] = useState<TransactionType>("out");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState<CategoryId>("other");
+  const [formError, setFormError] = useState("");
+
+  const transactionsRef = useRef<Transaction[]>([]);
+  transactionsRef.current = transactions;
+
+  // Sync JSON (stoic.save/load): getData le do AsyncStorage na hora de
+  // subir, entao o flush tardio (debounce, voltar ao app, logar)
+  // sempre manda a versao mais fresca.
+  const stoicData = useStoicData<CashData>({
+    debounceMs: 3000,
+    getData: loadCashData,
+  });
+  const { status: syncStatus, conflict } = stoicData;
+
+  useEffect(() => {
+    loadTransactions().then((saved) => {
+      setTransactions(saved);
+      setLoaded(true);
+    });
+  }, []);
+
+  const applyTransactions = useCallback(
+    (next: Transaction[], sync = true) => {
+      const sorted = sortTransactions(next);
+      setTransactions(sorted);
+      void saveTransactions(sorted);
+      if (sync) {
+        void stoicData
+          .save({ version: 1, transactions: sorted })
+          .catch(() => {});
+      }
+    },
+    // stoicData.save e estavel (instancia do kit); o objeto muda a
+    // cada estado, por isso so ele entra na dependencia via ref abaixo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const totals = useMemo(() => monthTotals(transactions), [transactions]);
+  const monthName = useMemo(
+    () =>
+      new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
+        month: "long",
+        year: "numeric",
+      }).format(new Date()),
+    [language],
+  );
+
+  const syncLabel = !signedIn
+    ? t.syncSignedOut
+    : syncStatus === "saving"
+      ? t.syncSaving
+      : syncStatus === "pending" || syncStatus === "idle"
+        ? t.syncPending
+        : syncStatus === "error"
+          ? t.syncError
+          : t.syncSynced;
+
+  const handleCommit = () => {
+    const amountCents = parseAmountToCents(amount);
+    if (amountCents === null) {
+      setFormError(t.invalidAmount);
+      return;
+    }
+    const tx = makeTransaction({ amountCents, type, description, category });
+    applyTransactions([tx, ...transactionsRef.current]);
+    setAmount("");
+    setDescription("");
+    setFormError("");
+    setModal(null);
+  };
+
+  const handleDelete = (id: string) => {
+    applyTransactions(transactionsRef.current.filter((tx) => tx.id !== id));
+  };
+
+  const handleSyncNow = useCallback(async (): Promise<boolean> => {
+    const result = await stoicData.check();
+    if (result.kind === "signed-out") return false;
+    if (stoicData.conflict) return false; // a tela pergunta carregar/manter
+    if (
+      result.kind === "empty" ||
+      result.kind === "local-newer" ||
+      stoicData.pendingSince
+    ) {
+      return stoicData.flush();
+    }
+    return true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stoicData.check, stoicData.flush, stoicData.conflict, stoicData.pendingSince]);
+
+  const handleConflictLoad = async () => {
+    const data = await stoicData.resolveConflict("remote");
+    if (data) {
+      // Ja esta no servidor: so aplica local, sem subir de novo.
+      applyTransactions(sanitizeCashData(data).transactions, false);
+    }
+  };
+
+  const handleConflictKeep = async () => {
+    await stoicData.resolveConflict("local", {
+      version: 1,
+      transactions: transactionsRef.current,
+    });
+  };
+
+  const formatDate = (iso: string) =>
+    new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
+      day: "2-digit",
+      month: "2-digit",
+    }).format(new Date(iso));
+
+  const stoicSections: { id: StoicSection; label: string }[] = [
+    { id: "conta", label: t.account },
+    { id: "amigos", label: t.friends },
+    { id: "perfil", label: t.profile },
+    { id: "feedback", label: t.feedback },
+  ];
+
+  const languageOptions: { id: LanguagePreference; label: string }[] = [
+    { id: "system", label: t.languageSystem },
+    { id: "pt", label: "pt" },
+    { id: "en", label: "en" },
+  ];
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* ── Cabecalho ── */}
+        <View style={styles.header}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.h1}>Cash Commit</Text>
+            <Text style={styles.subtitle}>{t.subtitle}</Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => setModal("menu")}
+            style={styles.smallBtn}
+            accessibilityLabel={t.menu}
+          >
+            <Text style={styles.smallBtnText}>[ {t.menu} ]</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Total do mes ── */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>
+            {t.monthBalance} · {monthName}
+          </Text>
+          <Text style={styles.balance}>
+            {formatMoney(totals.balanceCents, language)}
+          </Text>
+          <Text style={styles.totalsLine}>
+            + {formatMoney(totals.inCents, language)} {t.monthIn} · −{" "}
+            {formatMoney(totals.outCents, language)} {t.monthOut}
+          </Text>
+          <Text style={styles.syncLine}>
+            {signedIn && username ? `@${username} · ` : ""}
+            {syncLabel}
+          </Text>
+        </View>
+
+        {/* ── Conflito de sync ── */}
+        {conflict ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>{t.conflictTitle}</Text>
+            <Text style={styles.bodyText}>{t.conflictBody}</Text>
+            <View style={styles.row}>
+              <TouchableOpacity
+                style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
+                onPress={handleConflictLoad}
+              >
+                <Text style={styles.btnPrimaryText}>{t.conflictLoad}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.btn, styles.flexBtn]}
+                onPress={handleConflictKeep}
+              >
+                <Text style={styles.btnText}>{t.conflictKeep}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
+
+        {/* ── Botao grande + ── */}
+        <Pressable
+          style={({ pressed }) => [
+            styles.plusBtn,
+            pressed && styles.plusBtnPressed,
+          ]}
+          onPress={() => {
+            setFormError("");
+            setModal("commit");
+          }}
+          accessibilityLabel={t.newTransaction}
+        >
+          <Text style={styles.plusBtnText}>+</Text>
+        </Pressable>
+
+        {/* ── Recentes ── */}
+        <Text style={styles.sectionTitle}>{t.recent}</Text>
+        {loaded && transactions.length === 0 ? (
+          <Text style={styles.bodyText}>{t.empty}</Text>
+        ) : (
+          transactions.map((tx) => (
+            <View key={tx.id} style={styles.txRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.txDescription}>
+                  {tx.description || t.categories[tx.category]}
+                </Text>
+                <Text style={styles.txMeta}>
+                  {t.categories[tx.category]} · {formatDate(tx.createdAt)}
+                </Text>
+              </View>
+              <Text style={styles.txAmount}>
+                {tx.type === "in" ? "+" : "−"}{" "}
+                {formatMoney(tx.amountCents, language)}
+              </Text>
+              <TouchableOpacity
+                onPress={() => handleDelete(tx.id)}
+                style={styles.deleteBtn}
+                accessibilityLabel={t.delete}
+              >
+                <Text style={styles.deleteBtnText}>[x]</Text>
+              </TouchableOpacity>
+            </View>
+          ))
+        )}
+      </ScrollView>
+
+      {/* ── Modal: comitar movimentacao ── */}
+      <Modal
+        visible={modal === "commit"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.newTransaction}</Text>
+
+            <Text style={styles.label}>{t.amount}</Text>
+            <TextInput
+              style={styles.input}
+              value={amount}
+              onChangeText={setAmount}
+              placeholder={t.amountPlaceholder}
+              placeholderTextColor={colors.text}
+              keyboardType="decimal-pad"
+              autoFocus
+            />
+
+            <View style={styles.row}>
+              {(["in", "out"] as TransactionType[]).map((option) => (
+                <TouchableOpacity
+                  key={option}
+                  style={[
+                    styles.btn,
+                    styles.flexBtn,
+                    type === option && styles.btnPrimary,
+                  ]}
+                  onPress={() => setType(option)}
+                >
+                  <Text
+                    style={
+                      type === option ? styles.btnPrimaryText : styles.btnText
+                    }
+                  >
+                    {option === "in" ? `+ ${t.typeIn}` : `− ${t.typeOut}`}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.label}>{t.description}</Text>
+            <TextInput
+              style={styles.input}
+              value={description}
+              onChangeText={setDescription}
+              placeholder={t.descriptionPlaceholder}
+              placeholderTextColor={colors.text}
+            />
+
+            <Text style={styles.label}>{t.category}</Text>
+            <View style={styles.chips}>
+              {CATEGORIES.map((option) => (
+                <TouchableOpacity
+                  key={option}
+                  style={[
+                    styles.chip,
+                    category === option && styles.btnPrimary,
+                  ]}
+                  onPress={() => setCategory(option)}
+                >
+                  <Text
+                    style={
+                      category === option
+                        ? styles.btnPrimaryText
+                        : styles.btnText
+                    }
+                  >
+                    {t.categories[option]}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {formError ? <Text style={styles.error}>{formError}</Text> : null}
+
+            <View style={styles.row}>
+              <TouchableOpacity
+                style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
+                onPress={handleCommit}
+              >
+                <Text style={styles.btnPrimaryText}>{t.save}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.btn, styles.flexBtn]}
+                onPress={() => setModal(null)}
+              >
+                <Text style={styles.btnText}>{t.cancel}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Modal: menu ── */}
+      <Modal
+        visible={modal === "menu"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <View style={styles.backdrop}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.menu}</Text>
+
+            <Text style={styles.label}>{t.theme}</Text>
+            <TouchableOpacity style={styles.btn} onPress={toggleTheme}>
+              <Text style={styles.btnText}>
+                {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
+              </Text>
+            </TouchableOpacity>
+
+            <Text style={styles.label}>{t.language}</Text>
+            <View style={styles.row}>
+              {languageOptions.map((option) => (
+                <TouchableOpacity
+                  key={option.id}
+                  style={[
+                    styles.btn,
+                    styles.flexBtn,
+                    languagePreference === option.id && styles.btnPrimary,
+                  ]}
+                  onPress={() => setPreference(option.id)}
+                >
+                  <Text
+                    style={
+                      languagePreference === option.id
+                        ? styles.btnPrimaryText
+                        : styles.btnText
+                    }
+                  >
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.label}>STOIC</Text>
+            {stoicSections.map((section) => (
+              <TouchableOpacity
+                key={section.id}
+                style={[styles.btn, styles.menuBtn]}
+                onPress={() => setModal(section.id)}
+              >
+                <Text style={styles.btnText}>{section.label}</Text>
+              </TouchableOpacity>
+            ))}
+
+            <TouchableOpacity
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => setModal(null)}
+            >
+              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Modal: conta/amigos/perfil/feedback (stoic-kit) ── */}
+      <Modal
+        visible={
+          modal === "conta" ||
+          modal === "amigos" ||
+          modal === "perfil" ||
+          modal === "feedback"
+        }
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <View style={styles.backdrop}>
+          <View style={[styles.sheet, styles.stoicSheet]}>
+            <TouchableOpacity
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => setModal(null)}
+            >
+              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            </TouchableOpacity>
+            {modal === "conta" ||
+            modal === "amigos" ||
+            modal === "perfil" ||
+            modal === "feedback" ? (
+              <ScrollView keyboardShouldPersistTaps="handled">
+                <StoicAccount
+                  key={modal}
+                  initialSection={modal}
+                  onSyncNow={handleSyncNow}
+                  description={t.stoicDescription}
+                />
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
+  const font = { fontFamily } as const;
+  return StyleSheet.create({
+    safe: { flex: 1, backgroundColor: C.background },
+    scroll: { flex: 1 },
+    scrollContent: {
+      padding: 16,
+      paddingBottom: 60,
+      width: "100%",
+      maxWidth: 640,
+      alignSelf: "center",
+    },
+    header: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      marginTop: 8,
+      marginBottom: 18,
+      gap: 12,
+    },
+    h1: { ...font, fontSize: 26, color: C.text },
+    subtitle: { ...font, fontSize: 13, color: C.text, marginTop: 4 },
+    smallBtn: {
+      borderWidth: 1,
+      borderColor: C.border,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    smallBtnText: { ...font, color: C.text, fontSize: 13 },
+    card: {
+      backgroundColor: C.surface,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 18,
+      marginBottom: 14,
+    },
+    cardTitle: {
+      ...font,
+      fontSize: 11,
+      textTransform: "uppercase",
+      letterSpacing: 1.2,
+      color: C.text,
+      marginBottom: 10,
+    },
+    balance: { ...font, fontSize: 34, color: C.text },
+    totalsLine: { ...font, fontSize: 14, color: C.text, marginTop: 8 },
+    syncLine: { ...font, fontSize: 12, color: C.text, marginTop: 10 },
+    bodyText: { ...font, fontSize: 14, color: C.text, lineHeight: 20 },
+    plusBtn: {
+      backgroundColor: C.primary,
+      borderWidth: 1,
+      borderColor: C.border,
+      height: 84,
+      alignItems: "center",
+      justifyContent: "center",
+      marginBottom: 22,
+    },
+    plusBtnPressed: { opacity: 0.8 },
+    plusBtnText: { ...font, color: C.onPrimary, fontSize: 48, lineHeight: 56 },
+    sectionTitle: {
+      ...font,
+      fontSize: 11,
+      textTransform: "uppercase",
+      letterSpacing: 1.2,
+      color: C.text,
+      marginBottom: 10,
+    },
+    txRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surface,
+      padding: 14,
+      marginBottom: 8,
+    },
+    txDescription: { ...font, fontSize: 15, color: C.text },
+    txMeta: { ...font, fontSize: 12, color: C.text, marginTop: 3 },
+    txAmount: { ...font, fontSize: 15, color: C.text },
+    deleteBtn: { padding: 4 },
+    deleteBtnText: { ...font, fontSize: 13, color: C.text },
+    backdrop: {
+      flex: 1,
+      backgroundColor: C.overlay,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 16,
+    },
+    sheet: {
+      width: "100%",
+      maxWidth: 520,
+      maxHeight: "92%",
+      backgroundColor: C.background,
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 18,
+    },
+    stoicSheet: { maxWidth: 560 },
+    sheetTitle: { ...font, fontSize: 20, color: C.text, marginBottom: 14 },
+    label: {
+      ...font,
+      fontSize: 11,
+      textTransform: "uppercase",
+      letterSpacing: 1.2,
+      color: C.text,
+      marginTop: 14,
+      marginBottom: 8,
+    },
+    input: {
+      ...font,
+      backgroundColor: C.surfaceSecondary,
+      borderWidth: 1,
+      borderColor: C.border,
+      color: C.text,
+      padding: 12,
+      fontSize: 16,
+    },
+    row: { flexDirection: "row", gap: 8, marginTop: 14 },
+    chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    chip: {
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.background,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    btn: {
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.background,
+      paddingVertical: 12,
+      paddingHorizontal: 12,
+      alignItems: "center",
+    },
+    btnPrimary: { backgroundColor: C.primary },
+    btnText: { ...font, color: C.text, fontSize: 14 },
+    btnPrimaryText: { ...font, color: C.onPrimary, fontSize: 14 },
+    flexBtn: { flex: 1 },
+    menuBtn: { marginTop: 8 },
+    error: { ...font, color: C.danger, fontSize: 13, marginTop: 12 },
+  });
+}

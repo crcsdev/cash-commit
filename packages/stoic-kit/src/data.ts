@@ -1,0 +1,545 @@
+// Sync JSON generico do stoic-kit: o app entrega um objeto qualquer
+// (ex.: o backup v2 inteiro do HIDRATE.SE) e o kit guarda UM arquivo
+// data.json na conta do usuario, na pasta do app
+// (users/<id>/<app>/data.json no servidor), usando a API de arquivos
+// existente — conta na cota de 1 GB como qualquer arquivo.
+//
+// Envelope gravado: { version: 1, updatedAt, deviceId, data }.
+// - save(dados): marca pendente e sobe depois do debounce (configuravel).
+//   Sem login e no-op de rede: fica pendente na memoria e sobe ao logar
+//   (o app chama flush()/check() depois do login, ou usa getData).
+// - load()/check(): baixa e compara updatedAt com a base local (a ultima
+//   versao que este aparelho subiu ou carregou). Mais novo vence, mas
+//   servidor mais novo que a base, vindo de outro aparelho, NUNCA e
+//   aplicado nem sobrescrito em silencio: vira state.conflict e o app
+//   pergunta ao usuario (resolveConflict("remote" | "local")).
+// - Nao ha cache local dos dados aqui: o app guarda os dados dele do
+//   jeito dele; o kit guarda so metadados de sync (base, ultima
+//   sincronizacao, pendente desde) e o deviceId deste aparelho.
+//
+// Como a API de arquivos nao sobrescreve (cada upload e um arquivo
+// novo), o save sobe o data.json novo e apaga os antigos de vez
+// (lixeira + exclusao permanente). Se a limpeza falhar, o load escolhe
+// o envelope de updatedAt mais novo entre os candidatos e o proximo
+// save limpa o resto. O data.json aparece na lista de arquivos do
+// STOIC; apagar la so faz o proximo save recriar.
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { File, Paths } from "expo-file-system";
+import { Platform } from "react-native";
+import type { StoicClient } from "./client";
+import {
+  decideStoicDataLoad,
+  isRemoteDivergent,
+  nextStoicDataUpdatedAt,
+  parseStoicDataEnvelope,
+  type StoicDataEnvelope,
+} from "./dataLogic";
+
+export type { StoicDataEnvelope } from "./dataLogic";
+
+export type StoicDataStatus =
+  | "idle" // logado, ainda nao sincronizou nesta sessao
+  | "signed-out"
+  | "pending" // alteracao esperando o debounce / a rede
+  | "saving"
+  | "synced"
+  | "conflict" // servidor tem versao mais nova de outro aparelho
+  | "error"; // ultima tentativa falhou; continua pendente
+
+export type StoicDataConflict<T> = {
+  remote: StoicDataEnvelope<T>;
+  baseUpdatedAt: string | null;
+};
+
+export type StoicDataState<T> = {
+  status: StoicDataStatus;
+  lastSyncedAt: string | null;
+  pendingSince: string | null;
+  conflict: StoicDataConflict<T> | null;
+  error: string | null;
+};
+
+export type StoicDataLoadResult<T> =
+  | { kind: "signed-out" }
+  | { kind: "empty" }
+  | { kind: "up-to-date"; envelope: StoicDataEnvelope<T> }
+  | { kind: "remote-newer"; envelope: StoicDataEnvelope<T> }
+  | { kind: "local-newer"; envelope: StoicDataEnvelope<T> };
+
+export type StoicDataOptions<T> = {
+  /** Espera depois da ultima alteracao antes de subir (padrao 8s). */
+  debounceMs?: number;
+  /** Nome do arquivo na conta (padrao "data.json"). */
+  fileName?: string;
+  /** Como montar os dados na hora de subir. Com isso, save() pode ser
+   *  chamado sem argumento a cada alteracao e o flush (inclusive o de
+   *  garantia 1x/dia se pendente, e o ao reabrir o app) monta a versao
+   *  mais fresca sozinho. */
+  getData?: () => Promise<T> | T;
+  /** Chamado quando um conflito novo aparece (para o app avisar). */
+  onConflict?: (conflict: StoicDataConflict<T>) => void;
+};
+
+export type StoicData<T> = {
+  /** Marca alteracao e agenda o upload (debounce). Sem argumento usa
+   *  getData na hora do flush. Sem login, fica pendente. */
+  save: (data?: T) => Promise<void>;
+  /** Baixa o envelope do servidor e compara com a base local. Nao
+   *  aplica nada: quem aplica e o app (ou resolveConflict). */
+  load: () => Promise<StoicDataLoadResult<T>>;
+  /** Alias de load(), para "conferir ao abrir / logar / voltar". */
+  check: () => Promise<StoicDataLoadResult<T>>;
+  /** Sobe agora o que estiver pendente. false = nao subiu (sem login,
+   *  conflito ou erro); o pendente continua guardado. */
+  flush: (options?: { force?: boolean }) => Promise<boolean>;
+  /** Resolve o conflito: "remote" devolve os dados do servidor para o
+   *  app aplicar; "local" sobe os dados locais por cima (escolha do
+   *  usuario, nunca automatica). */
+  resolveConflict: (
+    choice: "remote" | "local",
+    data?: T,
+  ) => Promise<T | null>;
+  /** Le sessao + metadados salvos e atualiza o estado (sem rede). */
+  refresh: () => Promise<StoicDataState<T>>;
+  getState: () => StoicDataState<T>;
+  subscribe: (listener: () => void) => () => void;
+  /** Depois do logout: esquece conflito/pendente em memoria. Os dados
+   *  do app e os metadados por conta ficam como estao. */
+  resetSession: () => void;
+  dispose: () => void;
+};
+
+type Meta = { baseUpdatedAt: string | null; lastSyncedAt: string | null };
+type RemoteFile = { id: string; name: string; appId?: string; deletedAt?: string | null; uploadedAt: string };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function createStoicData<T>(
+  client: StoicClient,
+  options: StoicDataOptions<T> = {},
+): StoicData<T> {
+  const appId = client.config.appId;
+  const debounceMs = options.debounceMs ?? 8000;
+  const fileName = options.fileName ?? "data.json";
+  const deviceKey = `@stoic/data/${appId}/device_id`;
+  const pendingKey = `@stoic/data/${appId}/pending_since`;
+  const metaKey = (username: string) =>
+    `@stoic/data/${appId}/${username}/meta`;
+
+  let state: StoicDataState<T> = {
+    status: "idle",
+    lastSyncedAt: null,
+    pendingSince: null,
+    conflict: null,
+    error: null,
+  };
+  const listeners = new Set<() => void>();
+  let pendingData: T | undefined;
+  let hasPendingData = false;
+  let pendingVersion = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let flushing: Promise<boolean> | null = null;
+  let deviceIdCache: string | null = null;
+
+  const setState = (patch: Partial<StoicDataState<T>>) => {
+    state = { ...state, ...patch };
+    listeners.forEach((listener) => listener());
+  };
+
+  async function deviceId(): Promise<string> {
+    if (deviceIdCache) return deviceIdCache;
+    const saved = await AsyncStorage.getItem(deviceKey).catch(() => null);
+    deviceIdCache =
+      saved ??
+      `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    if (!saved) {
+      await AsyncStorage.setItem(deviceKey, deviceIdCache).catch(() => {});
+    }
+    return deviceIdCache;
+  }
+
+  async function readMeta(username: string): Promise<Meta> {
+    try {
+      const raw = await AsyncStorage.getItem(metaKey(username));
+      const parsed = raw ? (JSON.parse(raw) as Partial<Meta>) : {};
+      return {
+        baseUpdatedAt: parsed.baseUpdatedAt ?? null,
+        lastSyncedAt: parsed.lastSyncedAt ?? null,
+      };
+    } catch {
+      return { baseUpdatedAt: null, lastSyncedAt: null };
+    }
+  }
+
+  const writeMeta = (username: string, meta: Meta) =>
+    AsyncStorage.setItem(metaKey(username), JSON.stringify(meta)).catch(
+      () => {},
+    );
+
+  const markPending = async () => {
+    if (!state.pendingSince) {
+      const since = new Date().toISOString();
+      setState({ pendingSince: since });
+      await AsyncStorage.setItem(pendingKey, since).catch(() => {});
+    }
+  };
+
+  const clearPending = async () => {
+    hasPendingData = false;
+    pendingData = undefined;
+    setState({ pendingSince: null });
+    await AsyncStorage.removeItem(pendingKey).catch(() => {});
+  };
+
+  // ----- Transporte: API de arquivos existente -----
+
+  async function fetchRemote(): Promise<{
+    envelope: StoicDataEnvelope<T> | null;
+    fileIds: string[];
+  }> {
+    const result = await client.request<{ files?: RemoteFile[] }>(
+      `/files?q=${encodeURIComponent(fileName)}&limit=100`,
+      {},
+      true,
+    );
+    const candidates = (result.files ?? [])
+      .filter(
+        (file) =>
+          file.name === fileName && file.appId === appId && !file.deletedAt,
+      )
+      .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
+      .slice(0, 10);
+    const headers = await client.authHeaders();
+    let best: StoicDataEnvelope<T> | null = null;
+    for (const file of candidates) {
+      try {
+        const response = await fetch(
+          `${client.config.apiUrl}/files/${encodeURIComponent(file.id)}/download`,
+          { headers },
+        );
+        if (!response.ok) continue;
+        const envelope = parseStoicDataEnvelope<T>(await response.text());
+        if (
+          envelope &&
+          (!best || Date.parse(envelope.updatedAt) > Date.parse(best.updatedAt))
+        ) {
+          best = envelope;
+        }
+      } catch {
+        // Candidato ilegivel nao trava os outros.
+      }
+    }
+    return { envelope: best, fileIds: candidates.map((file) => file.id) };
+  }
+
+  async function upload(content: string): Promise<string> {
+    const headers = await client.authHeaders();
+    const form = new FormData();
+    let tempFile: File | null = null;
+    if (Platform.OS === "web") {
+      form.append(
+        "file",
+        new Blob([content], { type: "application/json" }),
+        fileName,
+      );
+    } else {
+      // Nativo: FormData precisa de um arquivo de verdade (uri). O
+      // temporario e apagado logo depois do upload.
+      tempFile = new File(Paths.cache, `stoic-data-${appId}.json`);
+      tempFile.create({ overwrite: true });
+      await tempFile.write(content);
+      form.append("file", {
+        uri: tempFile.uri,
+        name: fileName,
+        type: "application/json",
+      } as unknown as Blob);
+    }
+    try {
+      const response = await fetch(
+        `${client.config.apiUrl}/files?app=${encodeURIComponent(appId)}`,
+        { method: "POST", headers, body: form },
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        id?: string;
+        error?: string;
+        message?: string;
+      };
+      if (!response.ok || !data.id) {
+        throw new Error(
+          data.error || data.message || `Upload falhou (${response.status})`,
+        );
+      }
+      return data.id;
+    } finally {
+      try {
+        tempFile?.delete();
+      } catch {
+        // Temporario no cache: o sistema limpa depois.
+      }
+    }
+  }
+
+  async function deletePermanently(id: string): Promise<void> {
+    await client
+      .request(`/files/${encodeURIComponent(id)}`, { method: "DELETE" }, true)
+      .catch(() => {});
+    await client
+      .request(`/trash/${encodeURIComponent(id)}`, { method: "DELETE" }, true)
+      .catch(() => {});
+  }
+
+  // ----- Operacoes -----
+
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void flush();
+    }, debounceMs);
+  };
+
+  async function save(data?: T): Promise<void> {
+    if (data !== undefined) {
+      pendingData = data;
+      hasPendingData = true;
+    }
+    pendingVersion += 1;
+    await markPending();
+    const token = await client.getToken().catch(() => null);
+    if (!token) {
+      setState({ status: "signed-out" });
+      return; // no-op local; sobe ao logar (flush/check do app)
+    }
+    if (!state.conflict) setState({ status: "pending", error: null });
+    schedule();
+  }
+
+  async function flush(flushOptions: { force?: boolean } = {}): Promise<boolean> {
+    if (flushing) return flushing;
+    if (state.conflict && !flushOptions.force) return false;
+    flushing = (async () => {
+      const versionAtStart = pendingVersion;
+      try {
+        const token = await client.getToken();
+        if (!token) {
+          setState({ status: "signed-out" });
+          return false;
+        }
+        const username = (await client.getUsername()) ?? "session";
+        const data = hasPendingData
+          ? pendingData
+          : options.getData
+            ? await options.getData()
+            : undefined;
+        if (data === undefined) return false;
+        setState({ status: "saving", error: null });
+        const [meta, device, remote] = await Promise.all([
+          readMeta(username),
+          deviceId(),
+          fetchRemote(),
+        ]);
+        if (
+          remote.envelope &&
+          !flushOptions.force &&
+          isRemoteDivergent(remote.envelope, meta.baseUpdatedAt, device)
+        ) {
+          const conflict = {
+            remote: remote.envelope,
+            baseUpdatedAt: meta.baseUpdatedAt,
+          };
+          setState({ status: "conflict", conflict });
+          options.onConflict?.(conflict);
+          return false;
+        }
+        const envelope: StoicDataEnvelope<T> = {
+          version: 1,
+          updatedAt: nextStoicDataUpdatedAt(
+            Date.now(),
+            meta.baseUpdatedAt,
+            remote.envelope?.updatedAt,
+          ),
+          deviceId: device,
+          data,
+        };
+        const newId = await upload(JSON.stringify(envelope));
+        // Um data.json so: apaga os antigos (best effort; se sobrar
+        // algum, o load pega o updatedAt mais novo e o proximo save limpa).
+        await Promise.all(
+          remote.fileIds
+            .filter((id) => id !== newId)
+            .map((id) => deletePermanently(id)),
+        );
+        const now = new Date().toISOString();
+        await writeMeta(username, {
+          baseUpdatedAt: envelope.updatedAt,
+          lastSyncedAt: now,
+        });
+        if (pendingVersion === versionAtStart) {
+          await clearPending();
+          setState({
+            status: "synced",
+            lastSyncedAt: now,
+            conflict: null,
+            error: null,
+          });
+        } else {
+          // Alterou durante o upload: continua pendente e reagenda.
+          setState({ status: "pending", lastSyncedAt: now, conflict: null });
+          schedule();
+        }
+        return true;
+      } catch (err) {
+        setState({
+          status: "error",
+          error: err instanceof Error ? err.message : "Erro ao sincronizar.",
+        });
+        return false;
+      } finally {
+        flushing = null;
+      }
+    })();
+    return flushing;
+  }
+
+  async function load(): Promise<StoicDataLoadResult<T>> {
+    try {
+      const token = await client.getToken();
+      if (!token) {
+        setState({ status: "signed-out" });
+        return { kind: "signed-out" };
+      }
+      const username = (await client.getUsername()) ?? "session";
+      const [meta, device, remote] = await Promise.all([
+        readMeta(username),
+        deviceId(),
+        fetchRemote(),
+      ]);
+      if (meta.lastSyncedAt && !state.lastSyncedAt) {
+        setState({ lastSyncedAt: meta.lastSyncedAt });
+      }
+      const kind = decideStoicDataLoad(
+        remote.envelope,
+        meta.baseUpdatedAt,
+        device,
+      );
+      if (!remote.envelope || kind === "empty") {
+        if (!state.pendingSince) setState({ status: "idle" });
+        return { kind: "empty" };
+      }
+      if (kind === "remote-newer" && isRemoteDivergent(remote.envelope, meta.baseUpdatedAt, device)) {
+        const conflict = {
+          remote: remote.envelope,
+          baseUpdatedAt: meta.baseUpdatedAt,
+        };
+        const isNew =
+          state.conflict?.remote.updatedAt !== remote.envelope.updatedAt;
+        setState({ status: "conflict", conflict });
+        if (isNew) options.onConflict?.(conflict);
+        return { kind, envelope: remote.envelope };
+      }
+      if (kind === "up-to-date" && !state.pendingSince) {
+        setState({ status: "synced", conflict: null });
+      }
+      return { kind, envelope: remote.envelope };
+    } catch (err) {
+      setState({
+        status: "error",
+        error: err instanceof Error ? err.message : "Erro ao sincronizar.",
+      });
+      return { kind: "empty" };
+    }
+  }
+
+  async function resolveConflict(
+    choice: "remote" | "local",
+    data?: T,
+  ): Promise<T | null> {
+    const conflict = state.conflict;
+    if (!conflict) return null;
+    if (choice === "remote") {
+      const username = (await client.getUsername()) ?? "session";
+      const now = new Date().toISOString();
+      await writeMeta(username, {
+        baseUpdatedAt: conflict.remote.updatedAt,
+        lastSyncedAt: now,
+      });
+      await clearPending();
+      setState({ status: "synced", lastSyncedAt: now, conflict: null, error: null });
+      return conflict.remote.data;
+    }
+    setState({ conflict: null });
+    if (data !== undefined) {
+      pendingData = data;
+      hasPendingData = true;
+      pendingVersion += 1;
+    }
+    await markPending();
+    const localData = data ?? pendingData;
+    const ok = await flush({ force: true });
+    return ok ? (localData ?? null) : null;
+  }
+
+  async function refresh(): Promise<StoicDataState<T>> {
+    const [token, username, pendingSince] = await Promise.all([
+      client.getToken().catch(() => null),
+      client.getUsername().catch(() => null),
+      AsyncStorage.getItem(pendingKey).catch(() => null),
+    ]);
+    if (!token) {
+      setState({ status: "signed-out", pendingSince });
+      return state;
+    }
+    const meta = await readMeta(username ?? "session");
+    setState({
+      pendingSince,
+      lastSyncedAt: meta.lastSyncedAt,
+      status: state.conflict
+        ? "conflict"
+        : pendingSince
+          ? "pending"
+          : meta.lastSyncedAt
+            ? "synced"
+            : "idle",
+    });
+    return state;
+  }
+
+  // Garantia 1x/dia se pendente (app aberto por muito tempo sem o
+  // debounce ter conseguido subir, ex.: rede fora): confere de hora em
+  // hora e tenta de novo quando faz um dia da ultima sincronizacao ou
+  // do inicio da pendencia.
+  const dailyTimer = setInterval(() => {
+    const pendingSince = state.pendingSince;
+    if (!pendingSince || state.conflict) return;
+    const last = state.lastSyncedAt
+      ? Date.parse(state.lastSyncedAt)
+      : Date.parse(pendingSince);
+    if (Date.now() - last >= DAY_MS) void flush();
+  }, 60 * 60 * 1000);
+
+  return {
+    save,
+    load,
+    check: load,
+    flush,
+    resolveConflict,
+    refresh,
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    resetSession: () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      hasPendingData = false;
+      pendingData = undefined;
+      setState({ status: "signed-out", conflict: null, error: null });
+    },
+    dispose: () => {
+      if (timer) clearTimeout(timer);
+      clearInterval(dailyTimer);
+      listeners.clear();
+    },
+  };
+}

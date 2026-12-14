@@ -1,0 +1,287 @@
+// Tela da conta STOIC pronta para qualquer app: criar conta com chave,
+// entrar importando o arquivo de chave, sair, e (logado) as abas de
+// amigos, perfil e feedback. Junção do LoginPage.tsx do app STOIC com a
+// tela "Conta STOIC" do HIDRATE.SE.
+//
+// Sem senha: a conta é um arquivo de chave. Quem tem o arquivo entra;
+// perdeu o arquivo, perdeu a conta. A chave privada nunca sai do aparelho.
+import { useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from "react-native";
+import { isValidUsername } from "../client";
+import { pickKeyFile, saveKeyFile } from "../keyFile";
+import { useStoic } from "../provider";
+import { useStoicTheme } from "../theme";
+import type { StoicKeyFile } from "../types";
+import { StoicButton } from "./StoicButton";
+import { StoicFeedback } from "./StoicFeedback";
+import { StoicFriends } from "./StoicFriends";
+import { StoicProfile } from "./StoicProfile";
+import { StoicTextField } from "./StoicTextField";
+
+export type StoicSection = "conta" | "amigos" | "perfil" | "feedback";
+
+const SECTION_LABELS: Record<StoicSection, string> = {
+  conta: "Conta",
+  amigos: "Amigos",
+  perfil: "Perfil",
+  feedback: "Feedback",
+};
+
+export type StoicAccountProps = {
+  /** Abas mostradas quando logado (padrão: todas). Fora da conta, só a
+   *  aba "conta" aparece, junto do feedback se ele estiver na lista. */
+  sections?: StoicSection[];
+  /** Aba aberta ao montar (padrão: "conta"). Para abrir direto em
+   *  "amigos"/"feedback" a partir de um botão do app, monte o
+   *  componente de novo (ou troque a key) com a seção desejada.
+   *  Deslogado, "amigos"/"perfil" caem na aba "conta" (login) e, ao
+   *  entrar, a tela pula para a seção pedida; "feedback" aceita
+   *  anônimo e abre direto. */
+  initialSection?: StoicSection;
+  /** Se o app sincroniza dados próprios, mostre o botão "Sincronizar
+   *  agora": devolve true se sincronizou. */
+  onSyncNow?: () => Promise<boolean>;
+  /** Texto do app mostrado na aba Conta (ex.: o que sincroniza). */
+  description?: string;
+  style?: ViewStyle;
+};
+
+export function StoicAccount({
+  sections = ["conta", "amigos", "perfil", "feedback"],
+  initialSection = "conta",
+  onSyncNow,
+  description,
+  style,
+}: StoicAccountProps) {
+  const {
+    username,
+    signedIn,
+    ready,
+    refreshProfile,
+    registerWithKey,
+    loginWithKey,
+    logout,
+  } = useStoic();
+  const { colors, spacing, fontFamily, isDark, toggleTheme } = useStoicTheme();
+  const [section, setSection] = useState<StoicSection>(initialSection);
+
+  // Abrir a conta também atualiza nome/foto que o app reflete fora daqui.
+  useEffect(() => {
+    if (signedIn) void refreshProfile();
+  }, [signedIn, refreshProfile]);
+  const [newUsername, setNewUsername] = useState("");
+  const [keyFile, setKeyFile] = useState<StoicKeyFile | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const text = { color: colors.text, fontFamily };
+
+  // Fora da conta, amigos/perfil não existem; feedback aceita anônimo.
+  const visibleSections = signedIn
+    ? sections
+    : sections.filter((s) => s === "conta" || s === "feedback");
+  const activeSection = visibleSections.includes(section) ? section : "conta";
+
+  async function run(work: () => Promise<string>) {
+    if (busy) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      setMessage(await work());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Algo deu errado.");
+    } finally { setBusy(false); }
+  }
+
+  const createAccount = () =>
+    run(async () => {
+      const name = newUsername.trim();
+      if (!isValidUsername(name)) {
+        throw new Error("Nome de usuario: 3 a 30 caracteres, letras, numeros ou _.");
+      }
+      const result = await registerWithKey(name);
+      setKeyFile(result.keyFile);
+      return "Conta criada. Guarde o arquivo de chave agora: sem ele, nao ha como entrar de novo.";
+    });
+
+  const saveKey = () =>
+    run(async () => {
+      if (!keyFile) return "Nenhuma chave para guardar.";
+      const saved = await saveKeyFile(keyFile);
+      return saved
+        ? "Arquivo de chave guardado. Guarde em lugar seguro."
+        : "Compartilhamento nao disponivel neste aparelho.";
+    });
+
+  const login = () =>
+    run(async () => {
+      const picked = await pickKeyFile();
+      if (!picked) return "Nenhum arquivo escolhido.";
+      const user = await loginWithKey(picked);
+      return `Voce entrou como @${user.username}.`;
+    });
+
+  const signOut = () =>
+    run(async () => {
+      await logout();
+      setKeyFile(null);
+      setSection("conta");
+      return "Voce saiu da conta neste aparelho.";
+    });
+
+  const sync = () =>
+    run(async () =>
+      onSyncNow && (await onSyncNow())
+        ? "Sincronizado com o STOIC."
+        : "Nao foi possivel sincronizar agora.",
+    );
+
+  if (!ready) {
+    return (
+      <View style={[styles.center, style]}>
+        <ActivityIndicator color={colors.text} />
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView
+      style={[{ backgroundColor: colors.background }, style]}
+      contentContainerStyle={{ padding: spacing.md, gap: spacing.md }}
+    >
+      <View style={styles.headerRow}>
+        <Text style={[text, { fontSize: 20 }]}>Conta STOIC</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={toggleTheme}
+          style={[styles.themeBtn, { borderColor: colors.border }]}
+        >
+          <Text style={text}>{isDark ? "[ tema claro ]" : "[ tema escuro ]"}</Text>
+        </Pressable>
+      </View>
+
+      {visibleSections.length > 1 ? (
+        <View style={styles.tabs}>
+          {visibleSections.map((value) => (
+            <Pressable
+              key={value}
+              accessibilityRole="button"
+              onPress={() => { setSection(value); setError(""); setMessage(""); }}
+              style={[styles.tab, {
+                borderColor: colors.border,
+                backgroundColor:
+                  activeSection === value ? colors.primary : colors.background,
+              }]}
+            >
+              <Text
+                style={{
+                  color: activeSection === value ? colors.onPrimary : colors.text,
+                  fontFamily,
+                }}
+              >
+                {SECTION_LABELS[value]}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {activeSection === "amigos" ? <StoicFriends /> : null}
+      {activeSection === "perfil" ? <StoicProfile /> : null}
+      {activeSection === "feedback" ? <StoicFeedback /> : null}
+
+      {activeSection === "conta" ? (
+        <View style={{ gap: spacing.md }}>
+          {description ? <Text style={text}>{description}</Text> : null}
+          {signedIn ? (
+            <>
+              <Text style={text}>Conectado como @{username}.</Text>
+              {keyFile ? (
+                <StoicButton title="Guardar arquivo de chave" onPress={saveKey} />
+              ) : null}
+              {onSyncNow ? (
+                <StoicButton
+                  title={busy ? "Sincronizando..." : "Sincronizar agora"}
+                  loading={busy}
+                  disabled={busy}
+                  onPress={sync}
+                />
+              ) : null}
+              <StoicButton
+                title="Sair da conta"
+                variant="secondary"
+                disabled={busy}
+                onPress={signOut}
+              />
+            </>
+          ) : (
+            <>
+              <Text style={text}>
+                Sem senha: sua conta e um arquivo de chave gerado no seu
+                aparelho. Quem tem o arquivo entra; perdeu o arquivo, perdeu
+                a conta. Projeto pessoal, sem garantia — nao guarde arquivos
+                sensiveis. Conta sem acesso por 1 ano e excluida.
+              </Text>
+              <StoicTextField
+                label="Nome de usuario (conta nova)"
+                value={newUsername}
+                onChangeText={setNewUsername}
+                placeholder="ex.: caio"
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!busy}
+              />
+              <StoicButton
+                title={busy ? "Criando..." : "Criar conta com chave"}
+                loading={busy}
+                disabled={busy}
+                onPress={createAccount}
+              />
+              <StoicButton
+                title="Entrar com arquivo de chave"
+                variant="secondary"
+                disabled={busy}
+                onPress={login}
+              />
+            </>
+          )}
+        </View>
+      ) : null}
+
+      {message ? <Text style={text}>{message}</Text> : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={{ color: colors.danger, fontFamily }}>
+          {error}
+        </Text>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { alignItems: "center", paddingVertical: 32 },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  themeBtn: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
+  tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  tab: {
+    flexGrow: 1,
+    borderWidth: 1,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+});

@@ -1,0 +1,158 @@
+// Perfil da conta: nome de exibição + foto, guardados no servidor
+// (carregados depois pelos outros aplicativos que usam o STOIC).
+// Extraído do ProfilePage.tsx do app STOIC; a foto é escolhida com o
+// expo-file-system, sem precisar do expo-document-picker.
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Image, Platform, StyleSheet, Text, View } from "react-native";
+import { pickImageFile } from "../keyFile";
+import { useStoic } from "../provider";
+import { useStoicTheme } from "../theme";
+import type { StoicProfile as StoicProfileData } from "../types";
+import { StoicButton } from "./StoicButton";
+import { StoicTextField } from "./StoicTextField";
+
+const MAX_AVATAR_BYTES = 256 * 1024;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export function StoicProfile() {
+  const { client, refreshProfile } = useStoic();
+  const { colors, spacing, fontFamily } = useStoicTheme();
+  const [profile, setProfile] = useState<StoicProfileData | null>(null);
+  const [displayName, setDisplayName] = useState("");
+  const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [avatarHeaders, setAvatarHeaders] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const result = await client.getProfile();
+      setProfile(result);
+      setDisplayName(result.displayName ?? "");
+      if (result.hasAvatar) {
+        const headers = await client.authHeaders();
+        if (Platform.OS === "web") {
+          const response = await fetch(client.avatarUrl(), { headers });
+          if (response.ok) setAvatarUri(URL.createObjectURL(await response.blob()));
+        } else {
+          setAvatarHeaders(headers);
+          setAvatarUri(client.avatarUrl());
+        }
+      } else {
+        setAvatarUri(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Nao foi possivel carregar o perfil.");
+    } finally { setLoading(false); }
+  }, [client]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function handleSaveName() {
+    setSaving(true); setError(""); setMessage("");
+    try {
+      const updated = await client.updateProfile({
+        displayName: displayName.trim() || null,
+      });
+      setProfile(updated);
+      void refreshProfile();
+      setMessage("Nome salvo na conta.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Nao foi possivel salvar.");
+    } finally { setSaving(false); }
+  }
+
+  async function handlePickPhoto() {
+    setError(""); setMessage("");
+    try {
+      const picked = await pickImageFile();
+      if (!picked) return;
+      if (picked.bytes.byteLength > MAX_AVATAR_BYTES) {
+        setError("Foto muito grande: use uma imagem de ate 256 KB.");
+        return;
+      }
+      setSaving(true);
+      const updated = await client.updateProfile({
+        avatarBase64: bytesToBase64(picked.bytes),
+        avatarMime: picked.mimeType,
+      });
+      setProfile(updated);
+      setMessage("Foto salva na conta.");
+      void refreshProfile();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Nao foi possivel salvar a foto.");
+    } finally { setSaving(false); }
+  }
+
+  const text = { color: colors.text, fontFamily };
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.text} />
+        <Text style={text}>Carregando perfil...</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: spacing.md }}>
+      <Text style={[text, { fontSize: 20 }]}>Perfil</Text>
+      {profile ? <Text style={text}>@{profile.username}</Text> : null}
+      {avatarUri ? (
+        <Image
+          source={{ uri: avatarUri, headers: avatarHeaders }}
+          style={[styles.avatar, { borderColor: colors.border }]}
+          accessibilityLabel="Foto de perfil"
+        />
+      ) : (
+        <View style={[styles.avatar, styles.avatarEmpty, { borderColor: colors.border }]}>
+          <Text style={text}>sem foto</Text>
+        </View>
+      )}
+      <StoicButton
+        title={saving ? "Salvando..." : "Escolher foto (ate 256 KB)"}
+        variant="secondary"
+        loading={saving}
+        disabled={saving}
+        onPress={handlePickPhoto}
+      />
+      <StoicTextField
+        label="Nome de exibicao"
+        value={displayName}
+        onChangeText={setDisplayName}
+        placeholder="Como seu nome aparece nos apps"
+        maxLength={60}
+        editable={!saving}
+      />
+      <StoicButton
+        title={saving ? "Salvando..." : "Salvar nome"}
+        loading={saving}
+        disabled={saving}
+        onPress={handleSaveName}
+      />
+      {message ? <Text style={text}>{message}</Text> : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={{ color: colors.danger, fontFamily }}>
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  center: { alignItems: "center", gap: 12, paddingVertical: 32 },
+  avatar: { width: 96, height: 96, borderWidth: 1 },
+  avatarEmpty: { alignItems: "center", justifyContent: "center" },
+});

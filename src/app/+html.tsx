@@ -1,0 +1,95 @@
+import { ScrollViewStyleReset, useServerDocumentContext } from "expo-router/html";
+import type { PropsWithChildren } from "react";
+
+// Web-only: HTML raiz de cada pagina no render estatico (padrao do CALC).
+// Liga o manifest do PWA, registra o service worker do Workbox
+// (dist/sw.js, gerado no build) e pinta o tema salvo antes do app
+// carregar, para nao piscar branco/preto errado ao abrir.
+export default function Root({ children }: PropsWithChildren) {
+  const { headNodes, bodyNodes, htmlAttributes, bodyAttributes } =
+    useServerDocumentContext();
+
+  return (
+    <html lang="pt-BR" {...htmlAttributes}>
+      <head>
+        <meta charSet="utf-8" />
+        <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
+        />
+        <meta name="theme-color" content="#FFFFFF" />
+        <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
+        <link rel="manifest" href="/manifest.json" />
+        <script dangerouslySetInnerHTML={{ __html: sw }} />
+        <meta
+          name="description"
+          content="Controle financeiro pessoal inspirado em commits."
+        />
+        <meta name="keywords" content="finance, money, PWA" />
+        <meta name="author" content="crcs.dev" />
+        <meta name="robots" content="index, follow" />
+        <link rel="canonical" href="https://cash.crcs.pro/" />
+        <link rel="apple-touch-icon" href="/apple-icon.png" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="Cash Commit" />
+        <meta property="og:title" content="Cash Commit" />
+        <meta
+          property="og:description"
+          content="Controle financeiro pessoal inspirado em commits."
+        />
+        <meta property="og:url" content="https://cash.crcs.pro/" />
+        <meta property="og:image" content="https://cash.crcs.pro/og-image.png" />
+        <meta property="og:locale" content="pt_BR" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="Cash Commit" />
+        <meta
+          name="twitter:description"
+          content="Controle financeiro pessoal inspirado em commits."
+        />
+        <meta name="twitter:image" content="https://cash.crcs.pro/og-image.png" />
+        <ScrollViewStyleReset />
+        {headNodes}
+      </head>
+      <body {...bodyAttributes}>
+        {children}
+        {bodyNodes}
+      </body>
+    </html>
+  );
+}
+
+const sw = `
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').then(registration => {
+      console.log('Service Worker registered with scope:', registration.scope);
+    }).catch(error => {
+      console.error('Service Worker registration failed:', error);
+    });
+  });
+}
+`;
+
+// A chave e a mesma do tema do stoic-kit (storageKeys.themePreference
+// em src/lib/stoic.ts); no web o AsyncStorage mora no localStorage.
+const themeBoot = `
+(function () {
+  try {
+    var pref = window.localStorage.getItem('@cash-commit/theme_preference');
+    var dark = pref === 'dark' ||
+      ((pref === 'system' || !pref) &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+    var color = dark ? '#000000' : '#FFFFFF';
+    document.documentElement.style.backgroundColor = color;
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', color);
+    document.addEventListener('DOMContentLoaded', function () {
+      document.body.style.backgroundColor = color;
+    });
+  } catch (e) { /* modo privado etc.: o app aplica o tema ao carregar */ }
+})();
+`;

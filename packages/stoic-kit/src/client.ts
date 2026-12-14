@@ -1,0 +1,309 @@
+// Cliente da API do STOIC: sessão por arquivo de chave (Ed25519, sem
+// senha), perfil, amigos e feedback. Extraído de
+// react-native/src/typeScript/Api.ts do app STOIC e do StoicSync.ts do
+// HIDRATE.SE, com apiUrl/appId/chaves vindos da configuração do app.
+//
+// A chave é gerada no aparelho; só a pública vai ao servidor. Entrar =
+// assinar um desafio de uso único. A chave privada nunca sai do aparelho
+// e perder o arquivo de chave = perder a conta.
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import nacl from "tweetnacl";
+import {
+  resolveStoicConfig,
+  type StoicConfig,
+  type StoicConfigInput,
+} from "./config";
+import { createStoicData, type StoicData, type StoicDataOptions } from "./data";
+import type {
+  AuthResponse,
+  FeedbackItem,
+  FeedbackType,
+  Friend,
+  FriendRequest,
+  StoicKeyFile,
+  StoicProfile,
+  StoicUser,
+  StorageUsage,
+  UserSearchResult,
+} from "./types";
+
+type ApiError = {
+  error?: string;
+  message?: string;
+};
+
+const toBase64 = (bytes: Uint8Array): string => {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+};
+
+const fromBase64 = (text: string): Uint8Array =>
+  Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+export function generateKeyFile(username: string): StoicKeyFile {
+  const pair = nacl.sign.keyPair();
+  return {
+    type: "stoic-key",
+    version: 1,
+    username,
+    publicKey: toBase64(pair.publicKey),
+    secretKey: toBase64(pair.secretKey),
+  };
+}
+
+export function parseKeyFile(text: string): StoicKeyFile {
+  const data = JSON.parse(text) as StoicKeyFile;
+  if (data.type !== "stoic-key" || !data.username || !data.secretKey) {
+    throw new Error("Arquivo de chave invalido.");
+  }
+  return data;
+}
+
+export function isValidUsername(username: string): boolean {
+  return /^[a-zA-Z0-9_]{3,30}$/.test(username);
+}
+
+export function createStoicClient(input: StoicConfigInput) {
+  const config: StoicConfig = resolveStoicConfig(input);
+  const keys = config.storageKeys;
+
+  async function request<T>(
+    path: string,
+    options: RequestInit = {},
+    authenticated = false,
+  ): Promise<T> {
+    const token = authenticated
+      ? await AsyncStorage.getItem(keys.token)
+      : null;
+
+    const response = await fetch(`${config.apiUrl}${path}`, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    });
+
+    const data = (await response.json().catch(() => ({}))) as T & ApiError;
+
+    if (!response.ok) {
+      throw new Error(
+        data.error || data.message || `Request failed (${response.status})`,
+      );
+    }
+
+    return data;
+  }
+
+  async function saveSession(token: string, username: string): Promise<void> {
+    await AsyncStorage.multiSet([
+      [keys.token, token],
+      [keys.username, username],
+    ]);
+  }
+
+  const client = {
+    config,
+    /** Chamada crua à API (ex.: sync próprio do app), já com o token. */
+    request,
+
+    /** Sync JSON generico deste app: stoic.data<T>({ getData }) devolve
+     *  save/load/flush com debounce e conflito avisado. Ver data.ts. */
+    data<T>(options: StoicDataOptions<T> = {}): StoicData<T> {
+      return createStoicData<T>(client, options);
+    },
+
+    async getToken(): Promise<string | null> {
+      return AsyncStorage.getItem(keys.token);
+    },
+
+    async getUsername(): Promise<string | null> {
+      return AsyncStorage.getItem(keys.username);
+    },
+
+    async authHeaders(): Promise<Record<string, string>> {
+      const token = await AsyncStorage.getItem(keys.token);
+      return token ? { Authorization: `Bearer ${token}` } : {};
+    },
+
+    async me(): Promise<StoicUser> {
+      const result = await request<{ user: StoicUser }>("/auth/me", {}, true);
+      return result.user;
+    },
+
+    // ----- Login por arquivo de chave (sem senha) -----
+
+    /** Cria a conta com uma chave nova e já entra. Devolve o arquivo de
+     *  chave para a tela fazer o usuário guardar antes de continuar. */
+    async registerWithKey(
+      username: string,
+    ): Promise<{ keyFile: StoicKeyFile; user: StoicUser }> {
+      const keyFile = generateKeyFile(username);
+      const result = await request<AuthResponse>("/auth/key/register", {
+        method: "POST",
+        body: JSON.stringify({ username, publicKey: keyFile.publicKey }),
+      });
+      if (!result.token) throw new Error("Resposta sem token de autenticacao.");
+      await saveSession(result.token, result.user.username);
+      return { keyFile, user: result.user };
+    },
+
+    /** Entra importando o arquivo de chave: pede o desafio e assina aqui. */
+    async loginWithKey(keyFile: StoicKeyFile): Promise<StoicUser> {
+      if (keyFile.type !== "stoic-key" || !keyFile.username || !keyFile.secretKey) {
+        throw new Error("Arquivo de chave invalido.");
+      }
+      const { challenge } = await request<{ challenge: string }>(
+        "/auth/key/challenge",
+        {
+          method: "POST",
+          body: JSON.stringify({ username: keyFile.username }),
+        },
+      );
+      const signature = nacl.sign.detached(
+        fromBase64(challenge),
+        fromBase64(keyFile.secretKey),
+      );
+      const result = await request<AuthResponse>("/auth/key/login", {
+        method: "POST",
+        body: JSON.stringify({
+          username: keyFile.username,
+          signature: toBase64(signature),
+        }),
+      });
+      if (!result.token) throw new Error("Resposta sem token de autenticacao.");
+      await saveSession(result.token, result.user.username);
+      return result.user;
+    },
+
+    async logout(): Promise<void> {
+      await AsyncStorage.multiRemove([keys.token, keys.username]);
+    },
+
+    // ----- Perfil (nome de exibição + foto, guardados na conta) -----
+
+    async getProfile(): Promise<StoicProfile> {
+      const result = await request<{ profile: StoicProfile }>(
+        "/auth/profile",
+        {},
+        true,
+      );
+      return result.profile;
+    },
+
+    async updateProfile(input: {
+      displayName?: string | null;
+      avatarBase64?: string | null;
+      avatarMime?: string | null;
+    }): Promise<StoicProfile> {
+      const result = await request<{ profile: StoicProfile }>(
+        "/auth/profile",
+        { method: "PUT", body: JSON.stringify(input) },
+        true,
+      );
+      return result.profile;
+    },
+
+    avatarUrl(): string {
+      return `${config.apiUrl}/auth/profile/avatar`;
+    },
+
+    /** Foto da conta como data URI, pronta para <Image source={{ uri }}>.
+     *  Baixa com o token aqui dentro, entao o app nao precisa mandar
+     *  header Authorization na imagem (que na web nem funciona).
+     *  Devolve null sem login, sem foto ou se a API nao responder. */
+    async getAvatarDataUri(): Promise<string | null> {
+      const headers = await client.authHeaders();
+      if (!headers.Authorization) return null;
+      const response = await fetch(client.avatarUrl(), { headers });
+      if (!response.ok) return null;
+      const mime =
+        response.headers.get("content-type")?.split(";")[0] || "image/jpeg";
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return `data:${mime};base64,${toBase64(bytes)}`;
+    },
+
+    /** URL absoluta da foto de outro usuário (precisa do header Authorization). */
+    userAvatarUrl(username: string): string {
+      return `${config.apiUrl}/users/${encodeURIComponent(username)}/avatar`;
+    },
+
+    async getStorage(): Promise<StorageUsage> {
+      return request<StorageUsage>("/storage", {}, true);
+    },
+
+    // ----- Feedback (caixinha igual em todos os apps) -----
+    // Com token, o servidor grava o username; sem login, vai anônimo.
+    async sendFeedback(input: {
+      type: FeedbackType;
+      message: string;
+      app?: string;
+    }): Promise<FeedbackItem> {
+      const token = await AsyncStorage.getItem(keys.token).catch(() => null);
+      const result = await request<{ feedback: FeedbackItem }>("/feedback", {
+        method: "POST",
+        body: JSON.stringify({
+          app: input.app ?? config.appId,
+          type: input.type,
+          message: input.message,
+        }),
+        ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+      });
+      return result.feedback;
+    },
+
+    // ----- Amigos -----
+
+    async listFriends(): Promise<Friend[]> {
+      const result = await request<{ friends: Friend[] }>("/friends", {}, true);
+      return result.friends;
+    },
+
+    async listFriendRequests(): Promise<{
+      received: FriendRequest[];
+      sent: FriendRequest[];
+    }> {
+      return request("/friends/requests", {}, true);
+    },
+
+    async requestFriend(
+      username: string,
+    ): Promise<{ friendshipId: number; status: string }> {
+      return request(
+        "/friends/request",
+        { method: "POST", body: JSON.stringify({ username }) },
+        true,
+      );
+    },
+
+    async acceptFriend(friendshipId: number): Promise<void> {
+      await request(`/friends/${friendshipId}/accept`, { method: "POST" }, true);
+    },
+
+    async rejectFriend(friendshipId: number): Promise<void> {
+      await request(`/friends/${friendshipId}/reject`, { method: "POST" }, true);
+    },
+
+    async removeFriend(friendshipId: number): Promise<void> {
+      await request(`/friends/${friendshipId}`, { method: "DELETE" }, true);
+    },
+
+    async searchUsers(q: string): Promise<UserSearchResult[]> {
+      const result = await request<{ users: UserSearchResult[] }>(
+        `/users/search?q=${encodeURIComponent(q)}`,
+        {},
+        true,
+      );
+      return result.users;
+    },
+  };
+
+  return client;
+}
+
+export type StoicClient = ReturnType<typeof createStoicClient>;

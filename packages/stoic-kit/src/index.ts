@@ -1,0 +1,83 @@
+// stoic-kit — conta STOIC reutilizável para os apps do Caio.
+// Uso rápido: envolva a tela com <StoicProvider config={{ appId }}> e
+// mostre <StoicAccount />. Detalhes no README.md do pacote.
+
+export {
+  DEFAULT_API_URL,
+  DEFAULT_STORAGE_KEYS,
+  resolveStoicConfig,
+  type StoicConfig,
+  type StoicConfigInput,
+  type StoicStorageKeys,
+} from "./config";
+
+export {
+  createStoicClient,
+  generateKeyFile,
+  isValidUsername,
+  parseKeyFile,
+  type StoicClient,
+} from "./client";
+
+export { pickImageFile, pickKeyFile, saveKeyFile } from "./keyFile";
+
+export {
+  StoicProvider,
+  useStoic,
+  useStoicData,
+  useStoicDataState,
+  type StoicProviderProps,
+  type StoicSession,
+} from "./provider";
+
+export {
+  createStoicData,
+  type StoicData,
+  type StoicDataConflict,
+  type StoicDataEnvelope,
+  type StoicDataLoadResult,
+  type StoicDataOptions,
+  type StoicDataState,
+  type StoicDataStatus,
+} from "./data";
+
+export {
+  fontFamily,
+  radius,
+  spacing,
+  stoicPalettes,
+  StoicThemeProvider,
+  ThemeProvider,
+  themes,
+  typography,
+  useStoicTheme,
+  useTheme,
+  type StoicThemeValue,
+  type ThemeColors,
+  type ThemeMode,
+  type ThemePreference,
+} from "./theme";
+
+export { StoicAccount, type StoicAccountProps, type StoicSection } from "./components/StoicAccount";
+export { StoicButton } from "./components/StoicButton";
+export { StoicFeedback } from "./components/StoicFeedback";
+export { StoicFriends } from "./components/StoicFriends";
+export { StoicProfile } from "./components/StoicProfile";
+export { StoicTextField } from "./components/StoicTextField";
+
+export type {
+  AuthResponse,
+  FeedbackItem,
+  FeedbackStatus,
+  FeedbackType,
+  Friend,
+  FriendPerson,
+  FriendRequest,
+  Profile,
+  StoicKeyFile,
+  StoicProfile as StoicProfileData,
+  StoicUser,
+  StorageUsage,
+  User,
+  UserSearchResult,
+} from "./types";

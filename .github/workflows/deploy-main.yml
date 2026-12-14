@@ -1,0 +1,43 @@
+name: Deploy Cash Commit (main)
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Node 24: os testes importam TypeScript direto (type stripping).
+          node-version: 24
+          cache: npm
+
+      - name: Install, test & build
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      # Prepares SSH access for rsync.
+      - name: Setup SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "${{ secrets.SERVER_IP }}" >> ~/.ssh/known_hosts
+
+      # Uploads the new files, then deletes whatever is no longer in dist/.
+      # --chmod makes files readable by Nginx, so no extra permission step is needed.
+      - name: Deploy via rsync
+        run: |
+          rsync -az --delete --chmod=D755,F644 \
+            dist/ "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_IP }}:/var/www/CASH/"
