@@ -1,7 +1,8 @@
-// Tela inicial do Cash Commit: total do mes, botao grande "+" que
-// abre a janelinha de comitar movimentacao (valor, entrada/saida,
-// descricao, categoria) e a lista de movimentacoes recentes.
-// Sem graficos/balancos por enquanto (pedido do Caio).
+// Tela inicial do Cash Commit: saldo atual, balanco do mes com
+// navegacao entre meses, grafico de barras dos ultimos 6 meses,
+// balanco por categoria, botao grande "+" que abre a janelinha de
+// comitar movimentacao (valor, entrada/saida, descricao, categoria)
+// e as movimentacoes do mes selecionado.
 //
 // Dados: AsyncStorage sempre (sem login funciona local). Com login
 // STOIC, o sync JSON do stoic-kit sobe o mesmo conteudo como
@@ -17,8 +18,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -33,12 +36,16 @@ import { useI18n, type LanguagePreference } from "../lib/i18n";
 import { loadCashData, loadTransactions, saveTransactions } from "../lib/storage";
 import {
   CATEGORIES,
+  categoryTotals,
   formatMoney,
   makeTransaction,
+  monthlySeries,
   monthTotals,
   parseAmountToCents,
   sanitizeCashData,
   sortTransactions,
+  totalBalanceCents,
+  transactionsInMonth,
   type CashData,
   type CategoryId,
   type Transaction,
@@ -46,6 +53,29 @@ import {
 } from "../lib/transactions";
 
 type OpenModal = "commit" | "menu" | StoicSection | null;
+
+// Feedback de clique padrao da casa: hover simples com mouse e
+// destaque momentaneo no toque/teclado, sem nada ficar marcado
+// depois de soltar (o estado vem do proprio Pressable).
+function FeedbackPressable({
+  style,
+  disabled,
+  ...props
+}: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
+  return (
+    <Pressable
+      {...props}
+      disabled={disabled}
+      style={(state) => [
+        style,
+        !disabled &&
+          (state.pressed ||
+            (state as { hovered?: boolean }).hovered) && { opacity: 0.72 },
+        disabled && { opacity: 0.35 },
+      ]}
+    />
+  );
+}
 
 export default function Index() {
   const { colors, fontFamily, isDark, toggleTheme } = useStoicTheme();
@@ -59,6 +89,8 @@ export default function Index() {
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // 0 = mes atual, -1 = mes passado... (nunca futuro)
+  const [monthOffset, setMonthOffset] = useState(0);
   const [modal, setModal] = useState<OpenModal>(null);
 
   // Formulario do commit
@@ -103,15 +135,52 @@ export default function Index() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const totals = useMemo(() => monthTotals(transactions), [transactions]);
+  const selectedMonth = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  }, [monthOffset]);
+  const totals = useMemo(
+    () => monthTotals(transactions, selectedMonth),
+    [transactions, selectedMonth],
+  );
+  const currentBalance = useMemo(
+    () => totalBalanceCents(transactions),
+    [transactions],
+  );
+  const categories = useMemo(
+    () => categoryTotals(transactions, selectedMonth),
+    [transactions, selectedMonth],
+  );
+  const series = useMemo(
+    () => monthlySeries(transactions, selectedMonth, 6),
+    [transactions, selectedMonth],
+  );
+  const monthTransactions = useMemo(
+    () => transactionsInMonth(transactions, selectedMonth),
+    [transactions, selectedMonth],
+  );
+  const chartMax = Math.max(
+    1,
+    ...series.flatMap((point) => [point.inCents, point.outCents]),
+  );
+  const categoryMax = Math.max(
+    1,
+    ...categories.map((row) => row.inCents + row.outCents),
+  );
   const monthName = useMemo(
     () =>
       new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
         month: "long",
         year: "numeric",
-      }).format(new Date()),
-    [language],
+      }).format(selectedMonth),
+    [language, selectedMonth],
   );
+  const shortMonth = (year: number, month: number) =>
+    new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
+      month: "short",
+    })
+      .format(new Date(year, month, 1))
+      .replace(".", "");
 
   const syncLabel = !signedIn
     ? t.syncSignedOut
@@ -203,22 +272,43 @@ export default function Index() {
             <Text style={styles.h1}>Cash Commit</Text>
             <Text style={styles.subtitle}>{t.subtitle}</Text>
           </View>
-          <TouchableOpacity
+          <FeedbackPressable
             onPress={() => setModal("menu")}
             style={styles.smallBtn}
             accessibilityLabel={t.menu}
           >
             <Text style={styles.smallBtnText}>[ {t.menu} ]</Text>
-          </TouchableOpacity>
+          </FeedbackPressable>
         </View>
 
-        {/* ── Total do mes ── */}
+        {/* ── Saldo atual + balanco do mes ── */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>
-            {t.monthBalance} · {monthName}
-          </Text>
+          <Text style={styles.cardTitle}>{t.currentBalance}</Text>
           <Text style={styles.balance}>
-            {formatMoney(totals.balanceCents, language)}
+            {formatMoney(currentBalance, language)}
+          </Text>
+          <View style={styles.monthNav}>
+            <FeedbackPressable
+              style={styles.smallBtn}
+              onPress={() => setMonthOffset((offset) => offset - 1)}
+              accessibilityLabel={t.previousMonth}
+            >
+              <Text style={styles.smallBtnText}>[ &lt; ]</Text>
+            </FeedbackPressable>
+            <Text style={styles.monthName}>{monthName}</Text>
+            <FeedbackPressable
+              style={styles.smallBtn}
+              disabled={monthOffset >= 0}
+              onPress={() =>
+                setMonthOffset((offset) => Math.min(0, offset + 1))
+              }
+              accessibilityLabel={t.nextMonth}
+            >
+              <Text style={styles.smallBtnText}>[ &gt; ]</Text>
+            </FeedbackPressable>
+          </View>
+          <Text style={styles.totalsLine}>
+            {t.monthBalance}: {formatMoney(totals.balanceCents, language)}
           </Text>
           <Text style={styles.totalsLine}>
             + {formatMoney(totals.inCents, language)} {t.monthIn} · −{" "}
@@ -230,33 +320,117 @@ export default function Index() {
           </Text>
         </View>
 
+        {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>{t.chartTitle}</Text>
+          <View style={styles.chart}>
+            {series.map((point) => (
+              <View
+                key={`${point.year}-${point.month}`}
+                style={styles.chartColumn}
+                accessibilityLabel={`${shortMonth(point.year, point.month)} ${point.year}: + ${formatMoney(point.inCents, language)}, − ${formatMoney(point.outCents, language)}`}
+              >
+                <View style={styles.chartBars}>
+                  <View
+                    style={[
+                      styles.chartBarIn,
+                      {
+                        height: Math.max(
+                          point.inCents > 0 ? 3 : 0,
+                          Math.round((point.inCents / chartMax) * 96),
+                        ),
+                      },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.chartBarOut,
+                      {
+                        height: Math.max(
+                          point.outCents > 0 ? 3 : 0,
+                          Math.round((point.outCents / chartMax) * 96),
+                        ),
+                      },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.chartLabel}>
+                  {shortMonth(point.year, point.month)}
+                </Text>
+              </View>
+            ))}
+          </View>
+          <Text style={styles.syncLine}>
+            ■ {t.monthIn} · □ {t.monthOut}
+          </Text>
+        </View>
+
+        {/* ── Balanco por categoria do mes ── */}
+        {categories.length > 0 ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>
+              {t.byCategory} · {monthName}
+            </Text>
+            {categories.map((row) => (
+              <View key={row.category} style={styles.categoryRow}>
+                <View style={styles.categoryHeader}>
+                  <Text style={styles.txDescription}>
+                    {t.categories[row.category]}
+                  </Text>
+                  <Text style={styles.txAmount}>
+                    {formatMoney(row.balanceCents, language)}
+                  </Text>
+                </View>
+                <View style={styles.categoryBarTrack}>
+                  <View
+                    style={[
+                      styles.categoryBar,
+                      {
+                        width: `${Math.round(
+                          ((row.inCents + row.outCents) / categoryMax) * 100,
+                        )}%`,
+                      },
+                    ]}
+                  />
+                </View>
+                <Text style={styles.txMeta}>
+                  + {formatMoney(row.inCents, language)} · −{" "}
+                  {formatMoney(row.outCents, language)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
         {/* ── Conflito de sync ── */}
         {conflict ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>{t.conflictTitle}</Text>
             <Text style={styles.bodyText}>{t.conflictBody}</Text>
             <View style={styles.row}>
-              <TouchableOpacity
+              <FeedbackPressable
                 style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
                 onPress={handleConflictLoad}
               >
                 <Text style={styles.btnPrimaryText}>{t.conflictLoad}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+              </FeedbackPressable>
+              <FeedbackPressable
                 style={[styles.btn, styles.flexBtn]}
                 onPress={handleConflictKeep}
               >
                 <Text style={styles.btnText}>{t.conflictKeep}</Text>
-              </TouchableOpacity>
+              </FeedbackPressable>
             </View>
           </View>
         ) : null}
 
         {/* ── Botao grande + ── */}
         <Pressable
-          style={({ pressed }) => [
+          style={(state) => [
             styles.plusBtn,
-            pressed && styles.plusBtnPressed,
+            (state.pressed ||
+              (state as { hovered?: boolean }).hovered) &&
+              styles.plusBtnPressed,
           ]}
           onPress={() => {
             setFormError("");
@@ -267,12 +441,14 @@ export default function Index() {
           <Text style={styles.plusBtnText}>+</Text>
         </Pressable>
 
-        {/* ── Recentes ── */}
-        <Text style={styles.sectionTitle}>{t.recent}</Text>
-        {loaded && transactions.length === 0 ? (
-          <Text style={styles.bodyText}>{t.empty}</Text>
+        {/* ── Movimentacoes do mes selecionado ── */}
+        <Text style={styles.sectionTitle}>{t.monthTransactions}</Text>
+        {loaded && monthTransactions.length === 0 ? (
+          <Text style={styles.bodyText}>
+            {transactions.length === 0 ? t.empty : t.emptyMonth}
+          </Text>
         ) : (
-          transactions.map((tx) => (
+          monthTransactions.map((tx) => (
             <View key={tx.id} style={styles.txRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.txDescription}>
@@ -286,13 +462,13 @@ export default function Index() {
                 {tx.type === "in" ? "+" : "−"}{" "}
                 {formatMoney(tx.amountCents, language)}
               </Text>
-              <TouchableOpacity
+              <FeedbackPressable
                 onPress={() => handleDelete(tx.id)}
                 style={styles.deleteBtn}
                 accessibilityLabel={t.delete}
               >
                 <Text style={styles.deleteBtnText}>[x]</Text>
-              </TouchableOpacity>
+              </FeedbackPressable>
             </View>
           ))
         )}
@@ -325,7 +501,7 @@ export default function Index() {
 
             <View style={styles.row}>
               {(["in", "out"] as TransactionType[]).map((option) => (
-                <TouchableOpacity
+                <FeedbackPressable
                   key={option}
                   style={[
                     styles.btn,
@@ -341,7 +517,7 @@ export default function Index() {
                   >
                     {option === "in" ? `+ ${t.typeIn}` : `− ${t.typeOut}`}
                   </Text>
-                </TouchableOpacity>
+                </FeedbackPressable>
               ))}
             </View>
 
@@ -357,7 +533,7 @@ export default function Index() {
             <Text style={styles.label}>{t.category}</Text>
             <View style={styles.chips}>
               {CATEGORIES.map((option) => (
-                <TouchableOpacity
+                <FeedbackPressable
                   key={option}
                   style={[
                     styles.chip,
@@ -374,25 +550,25 @@ export default function Index() {
                   >
                     {t.categories[option]}
                   </Text>
-                </TouchableOpacity>
+                </FeedbackPressable>
               ))}
             </View>
 
             {formError ? <Text style={styles.error}>{formError}</Text> : null}
 
             <View style={styles.row}>
-              <TouchableOpacity
+              <FeedbackPressable
                 style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
                 onPress={handleCommit}
               >
                 <Text style={styles.btnPrimaryText}>{t.save}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
+              </FeedbackPressable>
+              <FeedbackPressable
                 style={[styles.btn, styles.flexBtn]}
                 onPress={() => setModal(null)}
               >
                 <Text style={styles.btnText}>{t.cancel}</Text>
-              </TouchableOpacity>
+              </FeedbackPressable>
             </View>
           </View>
         </KeyboardAvoidingView>
@@ -410,16 +586,16 @@ export default function Index() {
             <Text style={styles.sheetTitle}>{t.menu}</Text>
 
             <Text style={styles.label}>{t.theme}</Text>
-            <TouchableOpacity style={styles.btn} onPress={toggleTheme}>
+            <FeedbackPressable style={styles.btn} onPress={toggleTheme}>
               <Text style={styles.btnText}>
                 {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
               </Text>
-            </TouchableOpacity>
+            </FeedbackPressable>
 
             <Text style={styles.label}>{t.language}</Text>
             <View style={styles.row}>
               {languageOptions.map((option) => (
-                <TouchableOpacity
+                <FeedbackPressable
                   key={option.id}
                   style={[
                     styles.btn,
@@ -437,27 +613,27 @@ export default function Index() {
                   >
                     {option.label}
                   </Text>
-                </TouchableOpacity>
+                </FeedbackPressable>
               ))}
             </View>
 
             <Text style={styles.label}>STOIC</Text>
             {stoicSections.map((section) => (
-              <TouchableOpacity
+              <FeedbackPressable
                 key={section.id}
                 style={[styles.btn, styles.menuBtn]}
                 onPress={() => setModal(section.id)}
               >
                 <Text style={styles.btnText}>{section.label}</Text>
-              </TouchableOpacity>
+              </FeedbackPressable>
             ))}
 
-            <TouchableOpacity
+            <FeedbackPressable
               style={[styles.btn, styles.menuBtn]}
               onPress={() => setModal(null)}
             >
               <Text style={styles.btnText}>[ {t.close} ]</Text>
-            </TouchableOpacity>
+            </FeedbackPressable>
           </View>
         </View>
       </Modal>
@@ -476,12 +652,12 @@ export default function Index() {
       >
         <View style={styles.backdrop}>
           <View style={[styles.sheet, styles.stoicSheet]}>
-            <TouchableOpacity
+            <FeedbackPressable
               style={[styles.btn, styles.menuBtn]}
               onPress={() => setModal(null)}
             >
               <Text style={styles.btnText}>[ {t.close} ]</Text>
-            </TouchableOpacity>
+            </FeedbackPressable>
             {modal === "conta" ||
             modal === "amigos" ||
             modal === "perfil" ||
@@ -548,6 +724,57 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     balance: { ...font, fontSize: 34, color: C.text },
     totalsLine: { ...font, fontSize: 14, color: C.text, marginTop: 8 },
     syncLine: { ...font, fontSize: 12, color: C.text, marginTop: 10 },
+    monthNav: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 12,
+      marginTop: 16,
+    },
+    monthName: {
+      ...font,
+      fontSize: 15,
+      color: C.text,
+      textTransform: "capitalize",
+      flex: 1,
+      textAlign: "center",
+    },
+    chart: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      gap: 8,
+      marginTop: 6,
+    },
+    chartColumn: { flex: 1, alignItems: "center", gap: 6 },
+    chartBars: {
+      height: 96,
+      flexDirection: "row",
+      alignItems: "flex-end",
+      gap: 3,
+    },
+    chartBarIn: { width: 12, backgroundColor: C.primary },
+    chartBarOut: {
+      width: 12,
+      backgroundColor: C.background,
+      borderWidth: 1,
+      borderColor: C.border,
+    },
+    chartLabel: { ...font, fontSize: 11, color: C.text },
+    categoryRow: { marginBottom: 14 },
+    categoryHeader: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 12,
+    },
+    categoryBarTrack: {
+      height: 10,
+      borderWidth: 1,
+      borderColor: C.border,
+      marginTop: 6,
+      marginBottom: 4,
+    },
+    categoryBar: { height: "100%", backgroundColor: C.primary },
     bodyText: { ...font, fontSize: 14, color: C.text, lineHeight: 20 },
     plusBtn: {
       backgroundColor: C.primary,

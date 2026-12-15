@@ -19,6 +19,12 @@ export default function Root({ children }: PropsWithChildren) {
           content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
         />
         <meta name="theme-color" content="#FFFFFF" />
+        {/* Barra de status solida na cor do tema (nunca
+            black-translucent, que poe blur por cima do app). */}
+        <meta
+          name="apple-mobile-web-app-status-bar-style"
+          content="default"
+        />
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <link rel="manifest" href="/manifest.json" />
         <script dangerouslySetInnerHTML={{ __html: sw }} />
@@ -87,6 +93,10 @@ const themeBoot = `
     document.documentElement.style.backgroundColor = color;
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', color);
+    var bar = document.querySelector(
+      'meta[name="apple-mobile-web-app-status-bar-style"]'
+    );
+    if (bar) bar.setAttribute('content', dark ? 'black' : 'default');
     document.addEventListener('DOMContentLoaded', function () {
       document.body.style.backgroundColor = color;
     });

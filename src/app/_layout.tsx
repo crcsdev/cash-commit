@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { Platform } from "react-native";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -7,6 +9,20 @@ import { stoicConfig } from "../lib/stoic";
 
 function RootStack() {
   const { colors, isDark } = useStoicTheme();
+
+  // Barra solida na cor do tema tambem ao trocar o tema com o app
+  // aberto (web/PWA): theme-color + status-bar-style solido.
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const color = isDark ? "#000000" : "#FFFFFF";
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", color);
+    document
+      .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
+      ?.setAttribute("content", isDark ? "black" : "default");
+  }, [isDark]);
+
   return (
     <>
       <StatusBar style={isDark ? "light" : "dark"} />

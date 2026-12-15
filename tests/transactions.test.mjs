@@ -81,3 +81,42 @@ test("formatMoney formata em BRL nos dois idiomas", () => {
   assert.match(formatMoney(123456, "pt"), /1\.234,56/);
   assert.match(formatMoney(123456, "en"), /1,234\.56/);
 });
+
+import {
+  categoryTotals,
+  monthlySeries,
+  totalBalanceCents,
+  transactionsInMonth,
+} from "../src/lib/transactions.ts";
+
+function sampleTxs() {
+  return [
+    makeTransaction({ amountCents: 100000, type: "in", description: "salario", category: "salary", now: new Date(2026, 11, 5) }),
+    makeTransaction({ amountCents: 25050, type: "out", description: "mercado", category: "food", now: new Date(2026, 11, 10) }),
+    makeTransaction({ amountCents: 10000, type: "out", description: "onibus", category: "transport", now: new Date(2026, 11, 11) }),
+    makeTransaction({ amountCents: 50000, type: "in", description: "extra", category: "salary", now: new Date(2026, 10, 20) }),
+  ];
+}
+
+test("totalBalanceCents soma todos os meses", () => {
+  assert.equal(totalBalanceCents(sampleTxs()), 100000 - 25050 - 10000 + 50000);
+  assert.equal(totalBalanceCents([]), 0);
+});
+
+test("transactionsInMonth e categoryTotals filtram o mes", () => {
+  const dec = new Date(2026, 11, 1);
+  assert.equal(transactionsInMonth(sampleTxs(), dec).length, 3);
+  const rows = categoryTotals(sampleTxs(), dec);
+  assert.deepEqual(rows.map((r) => r.category), ["salary", "food", "transport"]);
+  assert.deepEqual(rows[1], { category: "food", inCents: 0, outCents: 25050, balanceCents: -25050 });
+  assert.deepEqual(categoryTotals(sampleTxs(), new Date(2026, 0, 1)), []);
+});
+
+test("monthlySeries traz 6 meses terminando no mes pedido", () => {
+  const series = monthlySeries(sampleTxs(), new Date(2026, 11, 14), 6);
+  assert.equal(series.length, 6);
+  assert.deepEqual(series[0], { year: 2026, month: 6, inCents: 0, outCents: 0, balanceCents: 0 });
+  assert.equal(series[4].month, 10);
+  assert.equal(series[4].inCents, 50000);
+  assert.deepEqual(series[5], { year: 2026, month: 11, inCents: 100000, outCents: 35050, balanceCents: 64950 });
+});

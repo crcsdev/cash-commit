@@ -141,6 +141,81 @@ export function monthTotals(
   return { inCents, outCents, balanceCents: inCents - outCents };
 }
 
+/** Saldo atual: todas as movimentacoes, de todos os meses. */
+export function totalBalanceCents(
+  transactions: readonly Transaction[],
+): number {
+  let balance = 0;
+  for (const tx of transactions) {
+    balance += tx.type === "in" ? tx.amountCents : -tx.amountCents;
+  }
+  return balance;
+}
+
+/** Movimentacoes do mes de `month` (fuso do aparelho), recentes primeiro. */
+export function transactionsInMonth(
+  transactions: readonly Transaction[],
+  month: Date,
+): Transaction[] {
+  return sortTransactions(
+    transactions.filter((tx) => {
+      const date = new Date(tx.createdAt);
+      return (
+        date.getFullYear() === month.getFullYear() &&
+        date.getMonth() === month.getMonth()
+      );
+    }),
+  );
+}
+
+export type CategoryTotals = MonthTotals & { category: CategoryId };
+
+/**
+ * Balanco por categoria no mes de `month`: so categorias com
+ * movimento, maior volume (entradas + saidas) primeiro.
+ */
+export function categoryTotals(
+  transactions: readonly Transaction[],
+  month: Date,
+): CategoryTotals[] {
+  const byCategory = new Map<CategoryId, CategoryTotals>();
+  for (const tx of transactionsInMonth(transactions, month)) {
+    const row =
+      byCategory.get(tx.category) ??
+      ({ category: tx.category, inCents: 0, outCents: 0, balanceCents: 0 } as CategoryTotals);
+    if (tx.type === "in") row.inCents += tx.amountCents;
+    else row.outCents += tx.amountCents;
+    row.balanceCents = row.inCents - row.outCents;
+    byCategory.set(tx.category, row);
+  }
+  return [...byCategory.values()].sort(
+    (a, b) => b.inCents + b.outCents - (a.inCents + a.outCents),
+  );
+}
+
+export type MonthPoint = MonthTotals & { year: number; month: number };
+
+/**
+ * Serie dos ultimos `count` meses terminando no mes de `end`
+ * (mais antigo primeiro), para o grafico de barras.
+ */
+export function monthlySeries(
+  transactions: readonly Transaction[],
+  end: Date,
+  count = 6,
+): MonthPoint[] {
+  const points: MonthPoint[] = [];
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
+    const date = new Date(end.getFullYear(), end.getMonth() - offset, 1);
+    points.push({
+      year: date.getFullYear(),
+      month: date.getMonth(),
+      ...monthTotals(transactions, date),
+    });
+  }
+  return points;
+}
+
 /**
  * Limpa dados vindos do AsyncStorage ou do sync (outro aparelho pode
  * ter uma versao mais nova do app): descarta o que nao presta em vez

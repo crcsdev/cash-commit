@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0 — 2026-12-14
+
+- Balanços e gráficos: saldo atual (todos os meses), navegação
+  entre meses com entradas/saídas do mês, gráfico de barras de
+  entradas x saídas dos últimos 6 meses e balanço por categoria.
+  A lista mostra as movimentações do mês selecionado.
+- Feedback de clique (hover/toque) em todos os botões e barra de
+  status sólida na cor do tema.
+
 ## 1.0.0 — 2026-12-14
 
 - Reconstrução em Expo/React Native (antes: PWA vanilla na raiz,
