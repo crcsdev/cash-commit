@@ -86,6 +86,10 @@ export {
   STOIC_CHAT_PAGE_SIZE,
   totalStoicUnread,
 } from "./chatLogic";
+export {
+  StoicLegalGate,
+  type StoicLegalLanguage,
+} from "./components/StoicLegalGate";
 export { StoicFeedback } from "./components/StoicFeedback";
 export { StoicAvatar, StoicFriends } from "./components/StoicFriends";
 export { StoicProfile } from "./components/StoicProfile";
@@ -103,6 +107,7 @@ export type {
   StoicChatFriend,
   StoicConversation,
   StoicKeyFile,
+  StoicLegalStatus,
   StoicMessage,
   StoicProfile as StoicProfileData,
   StoicUser,

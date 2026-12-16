@@ -28,6 +28,10 @@ import {
   type StoicDataOptions,
   type StoicDataState,
 } from "./data";
+import {
+  StoicLegalGate,
+  type StoicLegalLanguage,
+} from "./components/StoicLegalGate";
 import type { StoicConfig, StoicConfigInput } from "./config";
 import {
   StoicThemeProvider,
@@ -93,6 +97,9 @@ export type StoicProviderProps = {
   onSignIn?: (user: StoicUser) => void | Promise<void>;
   /** Chamado depois de sair da conta. */
   onSignOut?: () => void | Promise<void>;
+  /** Idioma da tela de aceite dos Termos/Politica. Sem isto, segue
+   *  o idioma do aparelho (pt = portugues, resto = ingles). */
+  legalLanguage?: StoicLegalLanguage;
   children: ReactNode;
 };
 
@@ -103,6 +110,7 @@ export function StoicProvider({
   themeFontFamily,
   onSignIn,
   onSignOut,
+  legalLanguage,
   children,
 }: StoicProviderProps) {
   const { apiUrl, appId } = configInput;
@@ -330,7 +338,17 @@ export function StoicProvider({
       colorsOverride={themeColors}
       fontFamilyOverride={themeFontFamily}
     >
-      <StoicContext.Provider value={value}>{children}</StoicContext.Provider>
+      <StoicContext.Provider value={value}>
+        {children}
+        {username ? (
+          <StoicLegalGate
+            client={client}
+            username={username}
+            language={legalLanguage}
+            onSignOut={logout}
+          />
+        ) : null}
+      </StoicContext.Provider>
     </StoicThemeProvider>
   );
 }

@@ -182,3 +182,20 @@ export type WalletSpendResult = WalletSummary & {
   price: number;
   storagePackage?: StoragePackage;
 };
+
+/** Aceite dos Termos + Politica, versionado e salvo na conta. */
+export type StoicLegalStatus = {
+  /** Versao vigente no servidor. */
+  version: string;
+  urls: {
+    termsPt: string;
+    privacyPt: string;
+    termsEn: string;
+    privacyEn: string;
+  };
+  /** A conta ja aceitou a versao vigente? */
+  accepted: boolean;
+  acceptedVersion: string | null;
+  acceptedAt: string | null;
+  acceptedAppId: string | null;
+};

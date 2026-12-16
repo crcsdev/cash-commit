@@ -38,6 +38,7 @@ import type {
   StoicChatFriend,
   StoicConversation,
   StoicKeyFile,
+  StoicLegalStatus,
   StoicMessage,
   StoicProfile,
   StoicUser,
@@ -209,6 +210,29 @@ export function createStoicClient(input: StoicConfigInput) {
       if (!result.token) throw new Error("Resposta sem token de autenticacao.");
       await saveSession(result.token, result.user.username);
       return result.user;
+    },
+
+    /** Aceite dos Termos + Politica: versao vigente e se a conta ja
+     *  aceitou (com data e app onde aceitou). */
+    async getLegal(): Promise<StoicLegalStatus> {
+      const result = await request<{ legal: StoicLegalStatus }>(
+        "/auth/legal",
+        {},
+        true,
+      );
+      return result.legal;
+    },
+
+    async acceptLegal(version: string): Promise<StoicLegalStatus> {
+      const result = await request<{ legal: StoicLegalStatus }>(
+        "/auth/legal/accept",
+        {
+          method: "POST",
+          body: JSON.stringify({ version, appId: config.appId }),
+        },
+        true,
+      );
+      return result.legal;
     },
 
     async logout(): Promise<void> {
