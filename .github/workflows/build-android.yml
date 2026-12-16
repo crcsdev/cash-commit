@@ -1,0 +1,111 @@
+name: Build Android (CashCommit)
+
+# Build manual: so roda quando Caio disparar na aba Actions.
+# Nao tem trigger em push de proposito (update semanal, quando ele escolher).
+on:
+  workflow_dispatch:
+    inputs:
+      formato:
+        description: "app-bundle (.aab, Play Store) ou apk (instalar direto)"
+        type: choice
+        options: [app-bundle, apk]
+        default: app-bundle
+      version_code:
+        description: "versionCode (vazio = automatico, sempre crescente)"
+        type: string
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Restaurar keystore dos secrets
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 nao configurado neste repo. Veja docs/BUILD-ANDROID.md."
+            exit 1
+          fi
+          mkdir -p ./credentials
+          echo "$KS_B64" | base64 -d > ./credentials/keystore.jks
+          python3 - <<'EOF'
+          import json, os
+          cred = {"android": {"keystore": {
+              "keystorePath": "credentials/keystore.jks",
+              "keystorePassword": os.environ["KS_PASS"],
+              "keyAlias": os.environ["KEY_ALIAS"],
+              "keyPassword": os.environ["KEY_PASS"],
+          }}}
+          open("./credentials.json", "w").write(json.dumps(cred))
+          EOF
+
+      - name: Definir versionCode
+        id: vc
+        run: |
+          VC="${{ inputs.version_code }}"
+          if [ -z "$VC" ]; then VC=$(( ${{ github.run_number }} + 0 )); fi
+          echo "version_code=$VC" >> "$GITHUB_OUTPUT"
+          echo "versionCode desta build: $VC"
+          python3 - <<EOF
+          import json, os
+          vc = int("$VC")
+          app_json = "./app.json"
+          if os.path.exists(app_json):
+              d = json.load(open(app_json))
+              d["expo"].setdefault("android", {})["versionCode"] = vc
+              json.dump(d, open(app_json, "w"), indent=2, ensure_ascii=False)
+          eas_json = "./eas.json"
+          if os.path.exists(eas_json):
+              d = json.load(open(eas_json))
+              d.setdefault("cli", {})["appVersionSource"] = "local"
+              json.dump(d, open(eas_json, "w"), indent=2)
+          EOF
+
+      - name: Instalar dependencias e EAS CLI
+        run: |
+          npm ci --prefix .
+          npm install -g eas-cli@latest
+
+      - name: Build local (sem gastar cota EAS)
+        working-directory: .
+        env:
+          EAS_NO_VCS: "1"
+          CI: "1"
+        run: |
+          mkdir -p build-output
+          if [ "${{ inputs.formato }}" = "apk" ]; then
+            PROFILE=production-actions-apk; EXT=apk
+          else
+            PROFILE=production-actions; EXT=aab
+          fi
+          eas build --local --non-interactive --platform android \
+            --profile "$PROFILE" \
+            --output "build-output/CashCommit-vc${{ steps.vc.outputs.version_code }}.$EXT"
+
+      - name: Publicar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CashCommit-android-vc${{ steps.vc.outputs.version_code }}
+          path: ./build-output/*
+          retention-days: 30
+
