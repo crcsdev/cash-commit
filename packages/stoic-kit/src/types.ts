@@ -113,6 +113,30 @@ export type AuthResponse = {
   user: StoicUser;
 };
 
+// ----- Mensagens entre amigos aceitos (docs/MENSAGENS.md) -----
+
+/** Amigo numa conversa: sem avatarUrl (a foto vem de userAvatarUrl). */
+export type StoicChatFriend = {
+  username: string;
+  displayName: string | null;
+  hasAvatar: boolean;
+};
+
+export type StoicMessage = {
+  id: number;
+  text: string;
+  createdAt: string;
+  /** true = eu enviei; false = o amigo enviou. */
+  mine: boolean;
+  readAt: string | null;
+};
+
+/** Uma linha da lista de conversas: amigo + ultima mensagem + nao lidas. */
+export type StoicConversation = StoicChatFriend & {
+  lastMessage: StoicMessage | null;
+  unread: number;
+};
+
 // ----- Carteira LSSRT (saldo e catalogo moram no servidor) -----
 
 export type WalletSummary = {

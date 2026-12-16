@@ -2,7 +2,8 @@
 
 Kit reutilizável da conta STOIC para os aplicativos do Caio (Expo /
 React Native): login por arquivo de chave (Ed25519, sem senha), amigos,
-perfil, feedback, sync JSON genérico e o tema monospace branco/preto —
+perfil, feedback, chat entre amigos, sync JSON genérico e o tema
+monospace branco/preto —
 tudo igual em todos
 os apps, sem copiar e colar telas.
 
@@ -157,6 +158,9 @@ app monta `<StoicAccount initialSection="amigos" />`); deslogado,
 - `StoicAccount` — tela completa com abas (conta/amigos/perfil/feedback).
 - `StoicFriends`, `StoicProfile`, `StoicFeedback` — cada aba sozinha,
   para montar a tela do seu jeito (sempre dentro do `StoicProvider`).
+- `StoicChat` — chat com amigos aceitos (lista de conversas + conversa),
+  ver seção própria abaixo. `useStoicChatUnread()` devolve o total de
+  não lidas para badge no menu do app, sem montar o chat.
 - `StoicButton`, `StoicTextField` — peças do tema, se precisar.
 - `useStoic()` — sessão: `username`, `signedIn`, `ready`,
   `registerWithKey`, `loginWithKey`, `logout`, `refreshSession` e o
@@ -171,6 +175,58 @@ app monta `<StoicAccount initialSection="amigos" />`); deslogado,
 - `useStoicTheme()` — tema monospace branco/preto: segue o sistema,
   `toggleTheme()` troca manualmente e salva a escolha.
   (`useTheme`/`ThemeProvider` são apelidos, nomes antigos do app STOIC.)
+
+## Chat entre amigos: `StoicChat`
+
+Mesma conta/chave/amigos em qualquer app: só amigos aceitos conversam,
+o histórico mora no servidor (`/api/messages/*`, ver `docs/MENSAGENS.md`
+no repo STOIC) e abrir uma conversa marca as recebidas como lidas.
+A tela veio do app stoic-chat (chat.crcs.pro), adaptada ao tema do kit:
+cores, fonte e radius são os do app hospedeiro, via
+`themeColors`/`themeRadius`/`themeFontFamily` do `StoicProvider`.
+
+```tsx
+import { StoicAccount, StoicChat, useStoicChatUnread } from "stoic-kit";
+
+// Dentro do StoicProvider que já envolve o app, numa área com altura
+// definida (o chat usa flex: 1 — ex.: a página/popup do menu "Chat"):
+<StoicChat
+  language={language}                 // "pt" (padrão) | "en"
+  signedOutContent={<StoicAccount />} // deslogado: login do próprio kit
+  onUnreadChange={setChatUnread}      // total de não lidas (badge)
+/>
+
+// Badge no menu sem montar o chat (polling de 5s enquanto logado):
+const unread = useStoicChatUnread();
+```
+
+Props do `StoicChat`:
+
+| Prop | Padrão | Para quê |
+| --- | --- | --- |
+| `language` | `"pt"` | Textos do chat em PT ou EN (os outros componentes do kit são só PT; o app passa o idioma dele). |
+| `initialUsername` | — | Abre direto na conversa com esse username (ex.: toque num amigo fora do chat). Só na montagem; voltar não reabre sozinho. |
+| `pollIntervalMs` | `5000` | Polling de conversas e da conversa aberta (não há websocket). `0` desliga. |
+| `onUnreadChange` | — | Chamado quando o total de não lidas muda. |
+| `onConversationChange` | — | Chamado ao abrir uma conversa (username) e ao voltar (`null`). |
+| `signedOutContent` | aviso p/ entrar | O que mostrar deslogado (ex.: `<StoicAccount />`). |
+| `style` | — | Estilo do container (ele já é `flex: 1`). |
+
+Comportamento: lista de conversas com foto/inicial, última mensagem,
+horário e badge de não lidas; conversa com balões (minhas na cor
+`primary` do tema, do amigo em `surfaceSecondary`), horário em cada
+mensagem, campo multilinha de até 2000 caracteres (limite do servidor)
+e botão enviar. Histórico de 100 em 100: rolar até o topo carrega as
+antigas. Com o teclado aberto, só o conteúdo do chat acompanha
+(`KeyboardAvoidingView` no iOS; `visualViewport` na web/PWA) e o campo
+fica visível — o resto do app não se mexe. Feedback de clique simples
+(opacidade momentânea, sem ripple, sem ficar pressionado), igual aos
+outros componentes.
+
+Sem tela, os mesmos dados estão no client: `client.listConversations()`,
+`client.listMessages(username, before?)` (devolve `{ friend, messages }`
+e marca lidas) e `client.sendMessage(username, text)`. Tipos:
+`StoicConversation`, `StoicMessage`, `StoicChatFriend`.
 
 ## Sync JSON genérico: `useStoicData` / `stoic.save` / `stoic.load`
 
@@ -288,7 +344,8 @@ Métodos: `request` (cru, com token), `getToken`, `getUsername`,
 `userAvatarUrl`,
 `getStorage`, `sendFeedback`, `listFriends`, `listFriendRequests`,
 `requestFriend`, `acceptFriend`, `rejectFriend`, `removeFriend`,
-`searchUsers`, `getWallet`, `earnWallet`, `spendWallet`.
+`searchUsers`, `listConversations`, `listMessages`, `sendMessage`,
+`getWallet`, `earnWallet`, `spendWallet`.
 
 Também exportados: `generateKeyFile`, `parseKeyFile`, `saveKeyFile`,
 `pickKeyFile`, `pickImageFile`, `isValidUsername` e os tipos
@@ -318,6 +375,7 @@ packages/stoic-kit/
     provider.tsx      StoicProvider + useStoic + useStoicData (sessão/sync)
     data.ts           sync JSON genérico (save/load, debounce, conflito)
     dataLogic.ts      lógica pura do envelope/conflito (testável)
+    chatLogic.ts      lógica pura do chat: merge/paginação/não lidas
     theme.tsx         tema monospace branco/preto, sistema + manual
     types.ts          tipos da API
     components/
@@ -325,6 +383,7 @@ packages/stoic-kit/
       StoicFriends.tsx    amigos e pedidos
       StoicProfile.tsx    nome de exibição + foto
       StoicFeedback.tsx   caixinha de feedback
+      StoicChat.tsx       chat entre amigos aceitos (lista + conversa)
       StoicButton.tsx / StoicTextField.tsx
 ```
 

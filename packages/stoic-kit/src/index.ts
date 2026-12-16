@@ -73,8 +73,21 @@ export {
 
 export { StoicAccount, type StoicAccountProps, type StoicSection } from "./components/StoicAccount";
 export { StoicButton } from "./components/StoicButton";
+export {
+  StoicChat,
+  useStoicChatUnread,
+  type StoicChatLanguage,
+  type StoicChatProps,
+} from "./components/StoicChat";
+export {
+  hasMoreStoicHistory,
+  mergeStoicMessages,
+  oldestStoicMessageId,
+  STOIC_CHAT_PAGE_SIZE,
+  totalStoicUnread,
+} from "./chatLogic";
 export { StoicFeedback } from "./components/StoicFeedback";
-export { StoicFriends } from "./components/StoicFriends";
+export { StoicAvatar, StoicFriends } from "./components/StoicFriends";
 export { StoicProfile } from "./components/StoicProfile";
 export { StoicTextField } from "./components/StoicTextField";
 
@@ -87,7 +100,10 @@ export type {
   FriendPerson,
   FriendRequest,
   Profile,
+  StoicChatFriend,
+  StoicConversation,
   StoicKeyFile,
+  StoicMessage,
   StoicProfile as StoicProfileData,
   StoicUser,
   StoragePackage,

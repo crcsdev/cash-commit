@@ -23,8 +23,15 @@ import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
 // Foto do amigo: na web baixa com o token e vira object URL; no nativo
-// a Image manda o header Authorization direto.
-function Avatar({ person, size = 48 }: { person: FriendPerson; size?: number }) {
+// a Image manda o header Authorization direto. Exportado para o chat
+// (e apps) reutilizarem a mesma foto/inicial.
+export function StoicAvatar({
+  person,
+  size = 48,
+}: {
+  person: Pick<FriendPerson, "username" | "displayName" | "hasAvatar">;
+  size?: number;
+}) {
   const { client } = useStoic();
   const { colors, radius, fontFamily } = useStoicTheme();
   const [uri, setUri] = useState<string | null>(null);
@@ -154,7 +161,7 @@ export function StoicFriends() {
         key={key}
         style={[styles.row, { borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.md }]}
       >
-        <Avatar person={person} />
+        <StoicAvatar person={person} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={text}>{person.displayName ?? person.username}</Text>
           <Text style={text}>@{person.username}</Text>

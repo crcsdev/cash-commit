@@ -27,7 +27,9 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
   StoicAccount,
+  StoicChat,
   useStoic,
+  useStoicChatUnread,
   useStoicData,
   useStoicTheme,
   type StoicSection,
@@ -59,7 +61,10 @@ import {
   type TransactionType,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | StoicSection | null;
+// Secoes do container do kit mais o Chat entre amigos (#2), que nao
+// e aba do StoicAccount: e o componente StoicChat do kit.
+type MenuSection = StoicSection | "chat";
+type OpenModal = "commit" | "menu" | MenuSection | null;
 
 // Feedback de clique padrao da casa: hover simples com mouse e
 // destaque momentaneo no toque/teclado, sem nada ficar marcado
@@ -81,6 +86,32 @@ function FeedbackPressable({
         disabled && { opacity: 0.35 },
       ]}
     />
+  );
+}
+
+// Badge de nao lidas do STOIC Chat na identidade do Cash: quadrado,
+// invertido (fundo na cor do texto, numero na cor do fundo), fonte
+// monospace do tema. Some quando nao ha nada nao lido.
+function UnreadBadge({ count }: { count: number }) {
+  const { colors, fontFamily } = useStoicTheme();
+  if (count <= 0) return null;
+  return (
+    <View
+      style={{
+        minWidth: 22,
+        height: 20,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.text,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: 5,
+      }}
+    >
+      <Text style={{ fontFamily, color: colors.background, fontSize: 12 }}>
+        {count > 99 ? "99+" : count}
+      </Text>
+    </View>
   );
 }
 
@@ -110,11 +141,31 @@ export default function Index() {
   const isStoicSection =
     modal === "conta" ||
     modal === "amigos" ||
+    modal === "chat" ||
     modal === "perfil" ||
     modal === "feedback";
+  const isChat = modal === "chat";
+  // Altura cheia so no chat logado: lista de conversas e conversa
+  // usam todo o espaco abaixo do item que abriu (maxHeight da
+  // cascata), com o campo de mensagem preso embaixo. Deslogado o
+  // filho abraca a entrada da conta, como as outras secoes.
+  const chatFillHeight = isChat && signedIn;
+  // Badge de nao lidas (#2) no botao menu, no rotulo STOIC e no
+  // item Chat: polling do kit com o chat fechado (0 deslogado) e
+  // onUnreadChange do chat aberto, que limpa o badge na hora ao
+  // abrir a conversa sem esperar o proximo polling confirmar.
+  const polledChatUnread = useStoicChatUnread();
+  const [chatUnread, setChatUnread] = useState(0);
+  useEffect(() => {
+    setChatUnread(polledChatUnread);
+  }, [polledChatUnread]);
+  const chatUnreadLabel =
+    chatUnread > 0
+      ? t.chatUnread.replace("{count}", String(chatUnread))
+      : null;
   // So o pop-up filho acompanha o teclado; fundo e menu pai parados.
   const keyboardArea = useKeyboardArea(isStoicSection);
-  const openStoicSection = (section: StoicSection) => {
+  const openStoicSection = (section: MenuSection) => {
     measureAnchorTop(sectionButtonRefs.current[section] ?? null, (top) => {
       setCascadeAnchorTop(top);
       setModal(section);
@@ -290,9 +341,10 @@ export default function Index() {
       month: "2-digit",
     }).format(new Date(iso));
 
-  const stoicSections: { id: StoicSection; label: string }[] = [
+  const stoicSections: { id: MenuSection; label: string }[] = [
     { id: "conta", label: t.account },
     { id: "amigos", label: t.friends },
+    { id: "chat", label: t.chat },
     { id: "perfil", label: t.profile },
     { id: "feedback", label: t.feedback },
   ];
@@ -318,10 +370,13 @@ export default function Index() {
           </View>
           <FeedbackPressable
             onPress={() => setModal("menu")}
-            style={styles.smallBtn}
-            accessibilityLabel={t.menu}
+            style={[styles.smallBtn, styles.menuBtnRow]}
+            accessibilityLabel={
+              chatUnreadLabel ? `${t.menu}, ${chatUnreadLabel}` : t.menu
+            }
           >
             <Text style={styles.smallBtnText}>[ {t.menu} ]</Text>
+            <UnreadBadge count={chatUnread} />
           </FeedbackPressable>
         </View>
 
@@ -681,7 +736,10 @@ export default function Index() {
                 ))}
               </View>
 
-              <Text style={styles.label}>STOIC</Text>
+              <View style={styles.stoicLabelRow}>
+                <Text style={[styles.label, styles.stoicLabel]}>STOIC</Text>
+                <UnreadBadge count={chatUnread} />
+              </View>
               {stoicSections.map((section) => (
                 <View
                   key={section.id}
@@ -692,10 +750,22 @@ export default function Index() {
                   collapsable={false}
                 >
                   <FeedbackPressable
-                    style={[styles.btn, styles.menuBtn]}
+                    style={[
+                      styles.btn,
+                      styles.menuBtn,
+                      section.id === "chat" && styles.menuBtnRow,
+                    ]}
                     onPress={() => openStoicSection(section.id)}
+                    accessibilityLabel={
+                      section.id === "chat" && chatUnreadLabel
+                        ? `${section.label}, ${chatUnreadLabel}`
+                        : section.label
+                    }
                   >
                     <Text style={styles.btnText}>{section.label}</Text>
+                    {section.id === "chat" ? (
+                      <UnreadBadge count={chatUnread} />
+                    ) : null}
                   </FeedbackPressable>
                 </View>
               ))}
@@ -719,6 +789,12 @@ export default function Index() {
                   left: childLayout.left,
                   top: childLayout.top,
                   maxHeight: childLayout.maxHeight,
+                  // Chat logado ocupa a altura toda disponivel
+                  // abaixo do item (ou acima do teclado, quando
+                  // aberto: so este filho acompanha o teclado).
+                  ...(chatFillHeight
+                    ? { height: childLayout.maxHeight }
+                    : null),
                 },
               ]}
             >
@@ -728,17 +804,44 @@ export default function Index() {
               >
                 <Text style={styles.btnText}>[ {t.close} ]</Text>
               </FeedbackPressable>
-              <ScrollView
-                style={styles.cascadeChildScroll}
-                keyboardShouldPersistTaps="handled"
-              >
-                <StoicAccount
-                  key={modal}
-                  initialSection={modal as StoicSection}
-                  onSyncNow={handleSyncNow}
-                  description={t.stoicDescription}
+              {isChat ? (
+                <StoicChat
+                  // O chat do kit fala PT/EN: passa o idioma do app.
+                  language={language}
+                  onUnreadChange={setChatUnread}
+                  // Deslogado nao ha conversa: mostra a entrada da
+                  // conta (chave) aqui dentro e, ao entrar, o
+                  // proprio StoicChat troca para a lista.
+                  signedOutContent={
+                    <StoicAccount
+                      sections={["conta"]}
+                      initialSection="conta"
+                      hideTitle
+                      hideThemeToggle
+                      onSyncNow={handleSyncNow}
+                      description={t.stoicDescription}
+                      style={styles.cascadeChildScroll}
+                    />
+                  }
+                  style={
+                    chatFillHeight
+                      ? styles.chatFill
+                      : styles.cascadeChildScroll
+                  }
                 />
-              </ScrollView>
+              ) : (
+                <ScrollView
+                  style={styles.cascadeChildScroll}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  <StoicAccount
+                    key={modal}
+                    initialSection={modal as StoicSection}
+                    onSyncNow={handleSyncNow}
+                    description={t.stoicDescription}
+                  />
+                </ScrollView>
+              )}
             </View>
           ) : null}
         </View>
@@ -924,6 +1027,21 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       elevation: 8,
     },
     cascadeChildScroll: { flexShrink: 1, minHeight: 0 },
+    chatFill: { flex: 1, minHeight: 0 },
+    menuBtnRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+    },
+    stoicLabelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      marginTop: 14,
+      marginBottom: 8,
+    },
+    stoicLabel: { marginTop: 0, marginBottom: 0 },
     sheetTitle: { ...font, fontSize: 20, color: C.text, marginBottom: 14 },
     label: {
       ...font,

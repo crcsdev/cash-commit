@@ -35,7 +35,10 @@ import type {
   FeedbackType,
   Friend,
   FriendRequest,
+  StoicChatFriend,
+  StoicConversation,
   StoicKeyFile,
+  StoicMessage,
   StoicProfile,
   StoicUser,
   StorageUsage,
@@ -357,6 +360,43 @@ export function createStoicClient(input: StoicConfigInput) {
         },
         true,
       );
+    },
+
+    // ----- Mensagens (so amigos aceitos; regras no servidor) -----
+
+    /** Conversas: amigos aceitos + ultima mensagem + nao lidas. */
+    async listConversations(): Promise<StoicConversation[]> {
+      const result = await request<{ conversations: StoicConversation[] }>(
+        "/messages/conversations",
+        {},
+        true,
+      );
+      return result.conversations;
+    },
+
+    /** Historico com um amigo (ate 100, da mais antiga p/ a mais nova).
+     *  Abrir marca as recebidas como lidas no servidor. `before` = id
+     *  da mensagem mais antiga exibida, para paginar o historico. */
+    async listMessages(
+      username: string,
+      before?: number,
+    ): Promise<{ friend: StoicChatFriend; messages: StoicMessage[] }> {
+      const query = before ? `?before=${before}` : "";
+      return request(
+        `/messages/with/${encodeURIComponent(username)}${query}`,
+        {},
+        true,
+      );
+    },
+
+    /** Envia mensagem (max 2000 caracteres, so amigo aceito). */
+    async sendMessage(username: string, text: string): Promise<StoicMessage> {
+      const result = await request<{ message: StoicMessage }>(
+        `/messages/with/${encodeURIComponent(username)}`,
+        { method: "POST", body: JSON.stringify({ text }) },
+        true,
+      );
+      return result.message;
     },
 
     async searchUsers(q: string): Promise<UserSearchResult[]> {
