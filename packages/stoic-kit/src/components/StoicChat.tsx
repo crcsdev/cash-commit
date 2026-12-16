@@ -39,6 +39,7 @@ import {
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { StoicConversation, StoicMessage } from "../types";
+import { StoicCrown } from "./StoicCrown";
 import { StoicAvatar } from "./StoicFriends";
 import { StoicButton } from "./StoicButton";
 
@@ -446,6 +447,7 @@ export function StoicChat({
               { padding: spacing.sm, opacity: pressed ? 0.6 : 1 },
             ]}
           >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text style={[text, { fontSize: typography.body }]}>
               {"< " + t.back + "  "}
               <Text style={{ fontWeight: "bold" }}>{openName}</Text>
@@ -455,6 +457,8 @@ export function StoicChat({
                 </Text>
               ) : null}
             </Text>
+            {open.isAdmin ? <StoicCrown /> : null}
+            </View>
           </Pressable>
 
           {loadingMessages && !messages.length ? (
@@ -665,15 +669,18 @@ export function StoicChat({
               >
                 <StoicAvatar person={item} size={44} />
                 <View style={styles.rowText}>
-                  <Text
-                    style={[
-                      text,
-                      { fontWeight: "bold", fontSize: typography.body },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {name}
-                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Text
+                      style={[
+                        text,
+                        { fontWeight: "bold", fontSize: typography.body },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {name}
+                    </Text>
+                    {item.isAdmin ? <StoicCrown /> : null}
+                  </View>
                   <Text
                     style={{
                       color: colors.textSecondary,

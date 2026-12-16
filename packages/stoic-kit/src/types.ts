@@ -20,6 +20,7 @@ export type StoicProfile = {
   username: string;
   displayName: string | null;
   hasAvatar: boolean;
+  isAdmin?: boolean;
 };
 
 export type Profile = StoicProfile;
@@ -89,6 +90,7 @@ export type FriendPerson = {
   username: string;
   displayName: string | null;
   hasAvatar: boolean;
+  isAdmin?: boolean;
   avatarUrl: string | null; // caminho /api/users/<username>/avatar
 };
 
@@ -120,6 +122,7 @@ export type StoicChatFriend = {
   username: string;
   displayName: string | null;
   hasAvatar: boolean;
+  isAdmin?: boolean;
 };
 
 export type StoicMessage = {

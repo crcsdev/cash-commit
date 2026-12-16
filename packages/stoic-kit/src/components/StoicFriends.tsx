@@ -19,6 +19,7 @@ import type {
   FriendRequest,
   UserSearchResult,
 } from "../types";
+import { StoicUsername } from "./StoicCrown";
 import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
@@ -164,7 +165,7 @@ export function StoicFriends() {
         <StoicAvatar person={person} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={text}>{person.displayName ?? person.username}</Text>
-          <Text style={text}>@{person.username}</Text>
+          <StoicUsername username={person.username} isAdmin={person.isAdmin} textStyle={text} />
         </View>
         <View style={{ gap: spacing.sm }}>{actions}</View>
       </View>

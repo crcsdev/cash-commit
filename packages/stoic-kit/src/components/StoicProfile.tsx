@@ -8,6 +8,7 @@ import { pickImageFile } from "../keyFile";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { StoicProfile as StoicProfileData } from "../types";
+import { StoicUsername } from "./StoicCrown";
 import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
@@ -129,7 +130,7 @@ export function StoicProfile() {
   return (
     <View style={{ gap: spacing.md }}>
       <Text style={[text, { fontSize: 20 }]}>Perfil</Text>
-      {profile ? <Text style={text}>@{profile.username}</Text> : null}
+      {profile ? <StoicUsername username={profile.username} isAdmin={profile.isAdmin} textStyle={text} /> : null}
       {avatarUri ? (
         <Image
           source={{ uri: avatarUri, headers: avatarHeaders }}

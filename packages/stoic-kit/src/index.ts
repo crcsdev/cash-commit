@@ -72,6 +72,7 @@ export {
 } from "./theme";
 
 export { StoicAccount, type StoicAccountProps, type StoicSection } from "./components/StoicAccount";
+export { StoicCrown, StoicUsername } from "./components/StoicCrown";
 export { StoicButton } from "./components/StoicButton";
 export {
   StoicChat,
