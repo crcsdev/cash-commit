@@ -1,0 +1,748 @@
+// Chat STOIC reutilizavel: conversas com amigos aceitos da mesma
+// conta/chave, igual em todos os apps do Caio. A logica e a tela vieram
+// do app stoic-chat (chat.crcs.pro); aqui elas usam o StoicProvider /
+// client e o tema do kit, entao cores, fonte e radius sao os do app
+// hospedeiro (themeColors/themeRadius/themeFontFamily do provider).
+//
+// Regras moram no servidor (/api/messages/*, docs/MENSAGENS.md):
+// so amigo aceito conversa, abrir a conversa marca as recebidas como
+// lidas, mensagem de ate 2000 caracteres, historico de 100 em 100.
+// Sem websocket: atualiza por polling (padrao 5s, igual ao app chat).
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ViewStyle,
+} from "react-native";
+import {
+  hasMoreStoicHistory,
+  mergeStoicMessages,
+  oldestStoicMessageId,
+  totalStoicUnread,
+} from "../chatLogic";
+import { useStoic } from "../provider";
+import { useStoicTheme } from "../theme";
+import type { StoicConversation, StoicMessage } from "../types";
+import { StoicAvatar } from "./StoicFriends";
+import { StoicButton } from "./StoicButton";
+
+export type StoicChatLanguage = "pt" | "en";
+
+export type StoicChatProps = {
+  /** Idioma dos textos do chat. Padrao "pt" (os outros componentes do
+   *  kit sao so PT; o app passa o idioma dele aqui). */
+  language?: StoicChatLanguage;
+  /** Abre direto na conversa com este username (ex.: toque num amigo
+   *  fora do chat). So vale na montagem; voltar nao reabre sozinho. */
+  initialUsername?: string | null;
+  /** Intervalo do polling de conversas/mensagens, em ms. Padrao 5000;
+   *  0 desliga (so carrega ao abrir/enviar). */
+  pollIntervalMs?: number;
+  /** Chamado quando o total de nao lidas muda (badge no menu do app).
+   *  Para badge sem montar o chat, use useStoicChatUnread(). */
+  onUnreadChange?: (totalUnread: number) => void;
+  /** Chamado ao abrir uma conversa (username) e ao voltar (null). */
+  onConversationChange?: (username: string | null) => void;
+  /** O que mostrar deslogado (ex.: <StoicAccount /> do proprio kit).
+   *  Sem isto, mostra so o aviso para entrar com a chave. */
+  signedOutContent?: ReactNode;
+  style?: ViewStyle;
+};
+
+const strings = {
+  pt: {
+    signIn: "Entre com sua chave STOIC para conversar.",
+    back: "voltar",
+    send: "enviar",
+    sending: "enviando...",
+    placeholder: "escreva uma mensagem...",
+    empty: "Nenhuma conversa ainda. Adicione amigos na aba Amigos da conta STOIC.",
+    noMessages: "Nenhuma mensagem ainda. Diga oi!",
+    error: "Não consegui carregar. Tente de novo.",
+    sendError: "Não consegui enviar. Tente de novo.",
+    retry: "tentar de novo",
+    you: "Você: ",
+    loadingOlder: "carregando mensagens antigas...",
+    unreadLabel: (n: number) => `${n} não lidas`,
+    conversationLabel: (name: string) => `Conversa com ${name}`,
+  },
+  en: {
+    signIn: "Sign in with your STOIC key to chat.",
+    back: "back",
+    send: "send",
+    sending: "sending...",
+    placeholder: "write a message...",
+    empty: "No conversations yet. Add friends in the Friends tab of your STOIC account.",
+    noMessages: "No messages yet. Say hi!",
+    error: "Could not load. Try again.",
+    sendError: "Could not send. Try again.",
+    retry: "try again",
+    you: "You: ",
+    loadingOlder: "loading older messages...",
+    unreadLabel: (n: number) => `${n} unread`,
+    conversationLabel: (name: string) => `Chat with ${name}`,
+  },
+} as const;
+
+/** Total de nao lidas sem montar o chat (badge no menu do app).
+ *  Faz polling das conversas enquanto logado; 0 deslogado/offline. */
+export function useStoicChatUnread(pollIntervalMs = 5000): number {
+  const { client, signedIn } = useStoic();
+  const [total, setTotal] = useState(0);
+
+  useEffect(() => {
+    if (!signedIn) {
+      setTotal(0);
+      return;
+    }
+    let alive = true;
+    const load = async () => {
+      try {
+        const conversations = await client.listConversations();
+        if (alive) setTotal(totalStoicUnread(conversations));
+      } catch {
+        // Offline: mantem o ultimo total conhecido.
+      }
+    };
+    void load();
+    if (!pollIntervalMs) return () => { alive = false; };
+    const id = setInterval(() => void load(), pollIntervalMs);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [client, signedIn, pollIntervalMs]);
+
+  return total;
+}
+
+// Teclado na web/PWA (principalmente iOS): o layout nao encolhe, so a
+// area visivel. Mede quanto o teclado cobre e devolve esse respiro
+// para o CONTEUDO DO CHAT subir — o resto do app hospedeiro nao mexe.
+// Se o navegador ja encolher o layout (Android), a diferenca e ~0 e
+// nada e aplicado em dobro.
+function useWebKeyboardInset(): number {
+  const [inset, setInset] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      const covered = window.innerHeight - viewport.height - viewport.offsetTop;
+      setInset(covered > 40 ? Math.round(covered) : 0);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
+  return inset;
+}
+
+function formatMessageTime(iso: string, language: StoicChatLanguage): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const locale = language === "en" ? "en-US" : "pt-BR";
+  const time = date.toLocaleTimeString(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const today = new Date();
+  const sameDay =
+    date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate();
+  if (sameDay) return time;
+  const day = date.toLocaleDateString(locale, {
+    day: "2-digit",
+    month: "2-digit",
+  });
+  return `${day} ${time}`;
+}
+
+export function StoicChat({
+  language = "pt",
+  initialUsername,
+  pollIntervalMs = 5000,
+  onUnreadChange,
+  onConversationChange,
+  signedOutContent,
+  style,
+}: StoicChatProps) {
+  const { client, username, signedIn, ready } = useStoic();
+  const { colors, spacing, radius, typography, fontFamily } = useStoicTheme();
+  const t = strings[language];
+  const webKeyboardInset = useWebKeyboardInset();
+
+  const [conversations, setConversations] = useState<StoicConversation[]>([]);
+  const [open, setOpen] = useState<StoicConversation | null>(null);
+  const [messages, setMessages] = useState<StoicMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const [loadingConversations, setLoadingConversations] = useState(true);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [sending, setSending] = useState(false);
+
+  const listRef = useRef<FlatList<StoicMessage>>(null);
+  const openRef = useRef<StoicConversation | null>(null);
+  openRef.current = open;
+  const messagesRef = useRef<StoicMessage[]>([]);
+  messagesRef.current = messages;
+  const nearBottomRef = useRef(true);
+  const scrollToEndRef = useRef(false);
+  const initialOpenedRef = useRef(false);
+  const lastUnreadRef = useRef<number | null>(null);
+  const onUnreadChangeRef = useRef(onUnreadChange);
+  onUnreadChangeRef.current = onUnreadChange;
+  const onConversationChangeRef = useRef(onConversationChange);
+  onConversationChangeRef.current = onConversationChange;
+
+  const text = useMemo(
+    () => ({ color: colors.text, fontFamily }),
+    [colors.text, fontFamily],
+  );
+
+  const applyConversations = useCallback((next: StoicConversation[]) => {
+    setConversations(next);
+    const total = totalStoicUnread(next);
+    if (lastUnreadRef.current !== total) {
+      lastUnreadRef.current = total;
+      onUnreadChangeRef.current?.(total);
+    }
+  }, []);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const next = await client.listConversations();
+      applyConversations(next);
+      setError("");
+    } catch {
+      // Com lista ja na tela (polling offline), nao apaga nem grita.
+      setConversations((current) => {
+        if (!current.length) setError(t.error);
+        return current;
+      });
+    } finally {
+      setLoadingConversations(false);
+    }
+  }, [client, applyConversations, t.error]);
+
+  const loadMessages = useCallback(
+    async (name: string, mode: "open" | "poll") => {
+      if (mode === "open") setLoadingMessages(true);
+      try {
+        const { friend, messages: page } = await client.listMessages(name);
+        if (openRef.current?.username !== name) return;
+        setMessages((current) =>
+          mode === "open" ? page : mergeStoicMessages(current, page),
+        );
+        if (mode === "open") {
+          setHasMore(hasMoreStoicHistory(page.length));
+          scrollToEndRef.current = true;
+          nearBottomRef.current = true;
+        }
+        // Nome/foto atuais do amigo e nao lidas zeradas (o servidor
+        // marcou como lidas ao devolver o historico).
+        setOpen((current) =>
+          current && current.username === name
+            ? { ...current, ...friend, unread: 0 }
+            : current,
+        );
+        setError("");
+      } catch {
+        if (openRef.current?.username === name && mode === "open") {
+          setError(t.error);
+        }
+      } finally {
+        if (mode === "open") setLoadingMessages(false);
+      }
+    },
+    [client, t.error],
+  );
+
+  const openConversation = useCallback(
+    (conversation: StoicConversation) => {
+      setOpen(conversation);
+      openRef.current = conversation;
+      setMessages([]);
+      setDraft("");
+      setError("");
+      setHasMore(false);
+      onConversationChangeRef.current?.(conversation.username);
+      void loadMessages(conversation.username, "open").then(() => {
+        void loadConversations();
+      });
+    },
+    [loadMessages, loadConversations],
+  );
+
+  const closeConversation = useCallback(() => {
+    setOpen(null);
+    openRef.current = null;
+    setMessages([]);
+    setError("");
+    onConversationChangeRef.current?.(null);
+    void loadConversations();
+  }, [loadConversations]);
+
+  // Carrega ao logar e faz polling (conversas + conversa aberta),
+  // igual ao app stoic-chat. Deslogar limpa tudo.
+  useEffect(() => {
+    if (!signedIn) {
+      setConversations([]);
+      setOpen(null);
+      openRef.current = null;
+      setMessages([]);
+      setLoadingConversations(false);
+      if (lastUnreadRef.current !== 0) {
+        lastUnreadRef.current = 0;
+        onUnreadChangeRef.current?.(0);
+      }
+      return;
+    }
+    setLoadingConversations(true);
+    void loadConversations();
+    if (!pollIntervalMs) return;
+    const id = setInterval(() => {
+      void loadConversations();
+      const current = openRef.current;
+      if (current) void loadMessages(current.username, "poll");
+    }, pollIntervalMs);
+    return () => clearInterval(id);
+  }, [signedIn, username, pollIntervalMs, loadConversations, loadMessages]);
+
+  // initialUsername: abre direto naquela conversa, uma vez so.
+  useEffect(() => {
+    if (!signedIn || !initialUsername || initialOpenedRef.current) return;
+    if (loadingConversations) return;
+    initialOpenedRef.current = true;
+    const known = conversations.find(
+      (c) => c.username.toLowerCase() === initialUsername.toLowerCase(),
+    );
+    openConversation(
+      known ?? {
+        username: initialUsername,
+        displayName: null,
+        hasAvatar: false,
+        unread: 0,
+        lastMessage: null,
+      },
+    );
+  }, [
+    signedIn,
+    initialUsername,
+    loadingConversations,
+    conversations,
+    openConversation,
+  ]);
+
+  const loadOlder = useCallback(async () => {
+    const current = openRef.current;
+    const before = oldestStoicMessageId(messagesRef.current);
+    if (!current || before === null || loadingOlder || !hasMore) return;
+    setLoadingOlder(true);
+    try {
+      const { messages: page } = await client.listMessages(
+        current.username,
+        before,
+      );
+      if (openRef.current?.username !== current.username) return;
+      setMessages((existing) => mergeStoicMessages(existing, page));
+      setHasMore(hasMoreStoicHistory(page.length));
+    } catch {
+      // Historico antigo falhou: mantem o que esta na tela.
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [client, hasMore, loadingOlder]);
+
+  async function send() {
+    const current = openRef.current;
+    const textToSend = draft.trim();
+    if (!current || !textToSend || sending) return;
+    setSending(true);
+    setDraft("");
+    setError("");
+    try {
+      const message = await client.sendMessage(current.username, textToSend);
+      if (openRef.current?.username === current.username) {
+        setMessages((existing) => mergeStoicMessages(existing, [message]));
+        scrollToEndRef.current = true;
+        nearBottomRef.current = true;
+      }
+      void loadConversations();
+    } catch {
+      setDraft((currentDraft) => currentDraft || textToSend);
+      setError(t.sendError);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    nearBottomRef.current =
+      contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
+  }
+
+  if (!ready) {
+    return (
+      <View style={[styles.center, style]}>
+        <ActivityIndicator color={colors.text} />
+      </View>
+    );
+  }
+
+  if (!signedIn) {
+    return (
+      <View style={[styles.container, style]}>
+        {signedOutContent ?? (
+          <Text style={[text, { padding: spacing.md }]}>{t.signIn}</Text>
+        )}
+      </View>
+    );
+  }
+
+  if (open) {
+    const openName = open.displayName ?? open.username;
+    return (
+      <KeyboardAvoidingView
+        style={[styles.container, { backgroundColor: colors.background }, style]}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <View
+          style={[
+            styles.container,
+            webKeyboardInset ? { paddingBottom: webKeyboardInset } : null,
+          ]}
+        >
+          <Pressable
+            onPress={closeConversation}
+            accessibilityRole="button"
+            accessibilityLabel={`${t.back}: ${openName}`}
+            style={({ pressed }) => [
+              styles.chatHeader,
+              { padding: spacing.sm, opacity: pressed ? 0.6 : 1 },
+            ]}
+          >
+            <Text style={[text, { fontSize: typography.body }]}>
+              {"< " + t.back + "  "}
+              <Text style={{ fontWeight: "bold" }}>{openName}</Text>
+              {open.displayName ? (
+                <Text style={{ color: colors.textSecondary }}>
+                  {"  @" + open.username}
+                </Text>
+              ) : null}
+            </Text>
+          </Pressable>
+
+          {loadingMessages && !messages.length ? (
+            <View style={styles.center}>
+              <ActivityIndicator color={colors.text} />
+            </View>
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(message) => String(message.id)}
+              style={styles.container}
+              contentContainerStyle={{
+                paddingVertical: spacing.sm,
+                flexGrow: 1,
+                justifyContent: messages.length ? "flex-start" : "center",
+              }}
+              keyboardShouldPersistTaps="handled"
+              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+              onScroll={handleScroll}
+              scrollEventThrottle={100}
+              onStartReached={() => void loadOlder()}
+              onStartReachedThreshold={0.2}
+              onContentSizeChange={() => {
+                if (scrollToEndRef.current || nearBottomRef.current) {
+                  scrollToEndRef.current = false;
+                  listRef.current?.scrollToEnd({ animated: false });
+                }
+              }}
+              ListHeaderComponent={
+                loadingOlder ? (
+                  <Text
+                    style={[
+                      text,
+                      {
+                        color: colors.textSecondary,
+                        fontSize: typography.caption,
+                        textAlign: "center",
+                        padding: spacing.sm,
+                      },
+                    ]}
+                  >
+                    {t.loadingOlder}
+                  </Text>
+                ) : undefined
+              }
+              ListEmptyComponent={
+                <Text
+                  style={[
+                    text,
+                    { padding: spacing.md, textAlign: "center" },
+                  ]}
+                >
+                  {error || t.noMessages}
+                </Text>
+              }
+              renderItem={({ item }) => (
+                <View
+                  style={[
+                    styles.bubble,
+                    {
+                      alignSelf: item.mine ? "flex-end" : "flex-start",
+                      backgroundColor: item.mine
+                        ? colors.primary
+                        : colors.surfaceSecondary,
+                      borderWidth: item.mine ? 0 : 1,
+                      borderColor: colors.border,
+                      borderRadius: radius.lg,
+                      marginHorizontal: spacing.sm,
+                      marginVertical: spacing.xs,
+                      paddingHorizontal: spacing.sm + 6,
+                      paddingVertical: spacing.sm + 2,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: item.mine ? colors.onPrimary : colors.text,
+                      fontFamily,
+                      fontSize: typography.body,
+                    }}
+                  >
+                    {item.text}
+                  </Text>
+                  <Text
+                    style={{
+                      color: item.mine ? colors.onPrimary : colors.textSecondary,
+                      fontFamily,
+                      fontSize: typography.caption,
+                      textAlign: "right",
+                      opacity: 0.75,
+                    }}
+                  >
+                    {formatMessageTime(item.createdAt, language)}
+                  </Text>
+                </View>
+              )}
+            />
+          )}
+
+          {error && messages.length ? (
+            <Text
+              style={{
+                color: colors.danger,
+                fontFamily,
+                paddingHorizontal: spacing.sm,
+                paddingTop: spacing.xs,
+              }}
+            >
+              {error}
+            </Text>
+          ) : null}
+
+          <View
+            style={[
+              styles.composer,
+              { gap: spacing.sm, padding: spacing.sm },
+            ]}
+          >
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder={t.placeholder}
+              placeholderTextColor={colors.textSecondary}
+              accessibilityLabel={t.placeholder}
+              multiline
+              maxLength={2000}
+              style={[
+                styles.input,
+                {
+                  borderColor: colors.border,
+                  borderRadius: radius.lg,
+                  color: colors.text,
+                  backgroundColor: colors.surface,
+                  fontFamily,
+                  fontSize: typography.body,
+                  paddingHorizontal: spacing.md,
+                  paddingVertical: spacing.sm + 2,
+                },
+              ]}
+            />
+            <StoicButton
+              title={sending ? t.sending : t.send}
+              loading={sending}
+              disabled={sending || !draft.trim()}
+              onPress={() => void send()}
+            />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    );
+  }
+
+  return (
+    <View
+      style={[styles.container, { backgroundColor: colors.background }, style]}
+    >
+      {loadingConversations && !conversations.length ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.text} />
+        </View>
+      ) : (
+        <FlatList
+          data={conversations}
+          keyExtractor={(conversation) => conversation.username}
+          style={styles.container}
+          contentContainerStyle={{ paddingVertical: spacing.sm }}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <View style={{ padding: spacing.md, gap: spacing.md }}>
+              <Text style={text}>{error || t.empty}</Text>
+              {error ? (
+                <StoicButton
+                  title={t.retry}
+                  variant="secondary"
+                  onPress={() => {
+                    setLoadingConversations(true);
+                    void loadConversations();
+                  }}
+                />
+              ) : null}
+            </View>
+          }
+          renderItem={({ item }) => {
+            const name = item.displayName ?? item.username;
+            return (
+              <Pressable
+                onPress={() => openConversation(item)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  item.unread > 0
+                    ? `${t.conversationLabel(name)}, ${t.unreadLabel(item.unread)}`
+                    : t.conversationLabel(name)
+                }
+                style={({ pressed }) => [
+                  styles.row,
+                  {
+                    borderColor: colors.border,
+                    backgroundColor: colors.surface,
+                    borderRadius: radius.md,
+                    marginHorizontal: spacing.sm,
+                    marginVertical: spacing.xs + 2,
+                    padding: spacing.sm + 6,
+                    gap: spacing.sm + 4,
+                    opacity: pressed ? 0.6 : 1,
+                  },
+                ]}
+              >
+                <StoicAvatar person={item} size={44} />
+                <View style={styles.rowText}>
+                  <Text
+                    style={[
+                      text,
+                      { fontWeight: "bold", fontSize: typography.body },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {name}
+                  </Text>
+                  <Text
+                    style={{
+                      color: colors.textSecondary,
+                      fontFamily,
+                      fontSize: typography.caption + 2,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {item.lastMessage
+                      ? (item.lastMessage.mine ? t.you : "") +
+                        item.lastMessage.text
+                      : "@" + item.username}
+                  </Text>
+                </View>
+                {item.lastMessage ? (
+                  <Text
+                    style={{
+                      color: colors.textSecondary,
+                      fontFamily,
+                      fontSize: typography.caption,
+                    }}
+                  >
+                    {formatMessageTime(item.lastMessage.createdAt, language)}
+                  </Text>
+                ) : null}
+                {item.unread > 0 ? (
+                  <View
+                    style={[
+                      styles.badge,
+                      {
+                        backgroundColor: colors.primary,
+                        borderRadius: radius.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: colors.onPrimary,
+                        fontFamily,
+                        fontWeight: "bold",
+                      }}
+                    >
+                      {item.unread > 99 ? "99+" : item.unread}
+                    </Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  chatHeader: { flexDirection: "row", alignItems: "center" },
+  bubble: { maxWidth: "80%" },
+  composer: { flexDirection: "row", alignItems: "flex-end" },
+  input: { flex: 1, borderWidth: 1, minHeight: 48, maxHeight: 120 },
+  row: { flexDirection: "row", alignItems: "center", borderWidth: 1 },
+  rowText: { flex: 1, gap: 2 },
+  badge: {
+    minWidth: 24,
+    height: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+});

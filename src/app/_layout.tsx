@@ -39,7 +39,7 @@ function RootStack() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      {/* Uma sessao STOIC para o app inteiro (conta/amigos/perfil/
+      {/* Uma sessao STOIC para o app inteiro (conta/amigos/chat/perfil/
           feedback, tema monospace branco/preto e o sync JSON das
           movimentacoes compartilham o mesmo provider). */}
       <StoicProvider config={stoicConfig}>
