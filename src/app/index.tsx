@@ -18,6 +18,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
@@ -33,6 +34,12 @@ import {
   type ThemeColors,
 } from "stoic-kit";
 import { useI18n, type LanguagePreference } from "../lib/i18n";
+import {
+  cascadeChildLayout,
+  measureAnchorTop,
+  type MeasurableNode,
+} from "../lib/popupCascade";
+import { useKeyboardArea } from "../lib/useKeyboardArea";
 import { loadCashData, loadTransactions, saveTransactions } from "../lib/storage";
 import {
   CATEGORIES,
@@ -92,6 +99,43 @@ export default function Index() {
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
   const [modal, setModal] = useState<OpenModal>(null);
+  // Cascata (piloto HIDRATE.SE): a secao do STOIC abre como filho do
+  // menu, que continua aberto atras. anchorTop = topo medido do
+  // botao que abriu (coords da janela); o filho alinha o topo nele.
+  const [cascadeAnchorTop, setCascadeAnchorTop] = useState<number | null>(
+    null,
+  );
+  const sectionButtonRefs = useRef<Record<string, MeasurableNode>>({});
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isStoicSection =
+    modal === "conta" ||
+    modal === "amigos" ||
+    modal === "perfil" ||
+    modal === "feedback";
+  // So o pop-up filho acompanha o teclado; fundo e menu pai parados.
+  const keyboardArea = useKeyboardArea(isStoicSection);
+  const openStoicSection = (section: StoicSection) => {
+    measureAnchorTop(sectionButtonRefs.current[section] ?? null, (top) => {
+      setCascadeAnchorTop(top);
+      setModal(section);
+    });
+  };
+  const closeCascade = () => {
+    setCascadeAnchorTop(null);
+    setModal(null);
+  };
+  const backToMenu = () => {
+    setCascadeAnchorTop(null);
+    setModal("menu");
+  };
+  const childLayout = cascadeChildLayout({
+    windowWidth,
+    windowHeight: keyboardArea?.fullHeight ?? windowHeight,
+    maxWidth: 520,
+    depth: 1,
+    anchorTop: cascadeAnchorTop,
+    visibleHeight: keyboardArea?.height ?? null,
+  });
 
   // Formulario do commit
   const [amount, setAmount] = useState("");
@@ -574,106 +618,132 @@ export default function Index() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Modal: menu ── */}
+      {/* ── Cascata: menu (pai) + secao STOIC (filho), todos abertos ──
+          Um unico Modal para a pilha inteira (nativo nao empilha
+          Modals). O filho fica deslocado ~10% para a esquerda, com o
+          topo alinhado ao botao que o abriu; tocar no pai volta um
+          nivel, tocar fora fecha tudo e o voltar do Android volta
+          um nivel. So o filho acompanha o teclado. */}
       <Modal
-        visible={modal === "menu"}
+        visible={modal === "menu" || isStoicSection}
         transparent
         animationType="fade"
-        onRequestClose={() => setModal(null)}
+        onRequestClose={() => (isStoicSection ? backToMenu() : closeCascade())}
       >
-        <View style={styles.backdrop}>
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>{t.menu}</Text>
+        <View style={styles.cascadeBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeCascade}
+            accessibilityLabel={t.close}
+          />
+          <Pressable
+            style={[
+              styles.sheet,
+              { width: childLayout.width },
+              isStoicSection && styles.cascadeParent,
+            ]}
+            onPress={() => {
+              if (isStoicSection) backToMenu();
+            }}
+          >
+            <View pointerEvents={isStoicSection ? "none" : "auto"}>
+              <Text style={styles.sheetTitle}>{t.menu}</Text>
 
-            <Text style={styles.label}>{t.theme}</Text>
-            <FeedbackPressable style={styles.btn} onPress={toggleTheme}>
-              <Text style={styles.btnText}>
-                {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
-              </Text>
-            </FeedbackPressable>
-
-            <Text style={styles.label}>{t.language}</Text>
-            <View style={styles.row}>
-              {languageOptions.map((option) => (
-                <FeedbackPressable
-                  key={option.id}
-                  style={[
-                    styles.btn,
-                    styles.flexBtn,
-                    languagePreference === option.id && styles.btnPrimary,
-                  ]}
-                  onPress={() => setPreference(option.id)}
-                >
-                  <Text
-                    style={
-                      languagePreference === option.id
-                        ? styles.btnPrimaryText
-                        : styles.btnText
-                    }
-                  >
-                    {option.label}
-                  </Text>
-                </FeedbackPressable>
-              ))}
-            </View>
-
-            <Text style={styles.label}>STOIC</Text>
-            {stoicSections.map((section) => (
-              <FeedbackPressable
-                key={section.id}
-                style={[styles.btn, styles.menuBtn]}
-                onPress={() => setModal(section.id)}
-              >
-                <Text style={styles.btnText}>{section.label}</Text>
+              <Text style={styles.label}>{t.theme}</Text>
+              <FeedbackPressable style={styles.btn} onPress={toggleTheme}>
+                <Text style={styles.btnText}>
+                  {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
+                </Text>
               </FeedbackPressable>
-            ))}
 
-            <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
-              onPress={() => setModal(null)}
-            >
-              <Text style={styles.btnText}>[ {t.close} ]</Text>
-            </FeedbackPressable>
-          </View>
-        </View>
-      </Modal>
+              <Text style={styles.label}>{t.language}</Text>
+              <View style={styles.row}>
+                {languageOptions.map((option) => (
+                  <FeedbackPressable
+                    key={option.id}
+                    style={[
+                      styles.btn,
+                      styles.flexBtn,
+                      languagePreference === option.id && styles.btnPrimary,
+                    ]}
+                    onPress={() => setPreference(option.id)}
+                  >
+                    <Text
+                      style={
+                        languagePreference === option.id
+                          ? styles.btnPrimaryText
+                          : styles.btnText
+                      }
+                    >
+                      {option.label}
+                    </Text>
+                  </FeedbackPressable>
+                ))}
+              </View>
 
-      {/* ── Modal: conta/amigos/perfil/feedback (stoic-kit) ── */}
-      <Modal
-        visible={
-          modal === "conta" ||
-          modal === "amigos" ||
-          modal === "perfil" ||
-          modal === "feedback"
-        }
-        transparent
-        animationType="fade"
-        onRequestClose={() => setModal(null)}
-      >
-        <View style={styles.backdrop}>
-          <View style={[styles.sheet, styles.stoicSheet]}>
-            <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
-              onPress={() => setModal(null)}
+              <Text style={styles.label}>STOIC</Text>
+              {stoicSections.map((section) => (
+                <View
+                  key={section.id}
+                  ref={(node) => {
+                    sectionButtonRefs.current[section.id] =
+                      node as MeasurableNode;
+                  }}
+                  collapsable={false}
+                >
+                  <FeedbackPressable
+                    style={[styles.btn, styles.menuBtn]}
+                    onPress={() => openStoicSection(section.id)}
+                  >
+                    <Text style={styles.btnText}>{section.label}</Text>
+                  </FeedbackPressable>
+                </View>
+              ))}
+
+              <FeedbackPressable
+                style={[styles.btn, styles.menuBtn]}
+                onPress={closeCascade}
+              >
+                <Text style={styles.btnText}>[ {t.close} ]</Text>
+              </FeedbackPressable>
+            </View>
+          </Pressable>
+
+          {isStoicSection ? (
+            <View
+              style={[
+                styles.sheet,
+                styles.cascadeChild,
+                {
+                  width: childLayout.width,
+                  left: childLayout.left,
+                  top: childLayout.top,
+                  maxHeight: childLayout.maxHeight,
+                },
+              ]}
             >
-              <Text style={styles.btnText}>[ {t.close} ]</Text>
-            </FeedbackPressable>
-            {modal === "conta" ||
-            modal === "amigos" ||
-            modal === "perfil" ||
-            modal === "feedback" ? (
-              <ScrollView keyboardShouldPersistTaps="handled">
+              <FeedbackPressable
+                style={[styles.btn, styles.menuBtn]}
+                onPress={backToMenu}
+              >
+                <Text style={styles.btnText}>[ {t.close} ]</Text>
+              </FeedbackPressable>
+              <ScrollView
+                style={styles.cascadeChildScroll}
+                keyboardShouldPersistTaps="handled"
+              >
                 <StoicAccount
                   key={modal}
-                  initialSection={modal}
+                  initialSection={modal as StoicSection}
                   onSyncNow={handleSyncNow}
                   description={t.stoicDescription}
                 />
               </ScrollView>
-            ) : null}
-          </View>
+            </View>
+          ) : null}
         </View>
       </Modal>
+
     </SafeAreaView>
   );
 }
@@ -827,6 +897,33 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       padding: 18,
     },
     stoicSheet: { maxWidth: 560 },
+    // Cascata: o pai ganha sombra/borda para se separar do filho; o
+    // filho e absoluto (left/top/maxHeight vem do cascadeChildLayout).
+    // Sem padding: o filho absoluto usa coordenadas da janela
+    // (topo medido do botao), entao o backdrop nao pode deslocar.
+    cascadeBackdrop: {
+      flex: 1,
+      backgroundColor: C.overlay,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    cascadeParent: {
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    cascadeChild: {
+      position: "absolute",
+      zIndex: 2,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.25,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    cascadeChildScroll: { flexShrink: 1, minHeight: 0 },
     sheetTitle: { ...font, fontSize: 20, color: C.text, marginBottom: 14 },
     label: {
       ...font,
