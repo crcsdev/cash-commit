@@ -49,6 +49,7 @@ export default function Root({ children }: PropsWithChildren) {
         <meta property="og:url" content="https://cash.crcs.pro/" />
         <meta property="og:image" content="https://cash.crcs.pro/og-image.png" />
         <meta property="og:locale" content="pt_BR" />
+        <meta property="og:locale:alternate" content="en_US" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content="Cash Commit" />
         <meta
@@ -56,6 +57,10 @@ export default function Root({ children }: PropsWithChildren) {
           content="Controle financeiro pessoal inspirado em commits."
         />
         <meta name="twitter:image" content="https://cash.crcs.pro/og-image.png" />
+                <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: "{\"@context\": \"https://schema.org\", \"@type\": \"WebApplication\", \"name\": \"Cash Commit\", \"url\": \"https://cash.crcs.pro/\", \"description\": \"Controle financeiro pessoal inspirado em commits: um botao + para cada movimentacao, saldos, graficos e sync STOIC.\", \"applicationCategory\": \"UtilitiesApplication\", \"operatingSystem\": \"Web, Android, iOS\", \"offers\": {\"@type\": \"Offer\", \"price\": \"0\", \"priceCurrency\": \"BRL\"}, \"author\": {\"@type\": \"Person\", \"name\": \"Caio Ronald Carlos da Silva\", \"url\": \"https://crcs.pro/\"}}" }}
+        />
         <ScrollViewStyleReset />
         {headNodes}
       </head>
