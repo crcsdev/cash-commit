@@ -91,6 +91,7 @@ jobs:
         env:
           EAS_NO_VCS: "1"
           CI: "1"
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           mkdir -p build-output
           if [ "${{ inputs.formato }}" = "apk" ]; then
