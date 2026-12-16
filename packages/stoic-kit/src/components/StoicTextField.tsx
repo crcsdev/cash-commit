@@ -10,7 +10,7 @@ import { useStoicTheme } from "../theme";
 type StoicTextFieldProps = TextInputProps & { label: string; error?: string };
 
 export function StoicTextField({ label, error, style, ...props }: StoicTextFieldProps) {
-  const { colors, spacing, fontFamily } = useStoicTheme();
+  const { colors, spacing, radius, fontFamily } = useStoicTheme();
   return (
     <View style={{ gap: spacing.sm }}>
       <Text style={{ color: colors.text, fontFamily, fontSize: 14 }}>{label}</Text>
@@ -23,6 +23,7 @@ export function StoicTextField({ label, error, style, ...props }: StoicTextField
           {
             backgroundColor: colors.background,
             borderColor: error ? colors.danger : colors.border,
+            borderRadius: radius.pill,
             color: colors.text,
             fontFamily,
           },

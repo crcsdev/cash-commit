@@ -26,7 +26,7 @@ import { StoicTextField } from "./StoicTextField";
 // a Image manda o header Authorization direto.
 function Avatar({ person, size = 48 }: { person: FriendPerson; size?: number }) {
   const { client } = useStoic();
-  const { colors, fontFamily } = useStoicTheme();
+  const { colors, radius, fontFamily } = useStoicTheme();
   const [uri, setUri] = useState<string | null>(null);
   const [headers, setHeaders] = useState<Record<string, string>>({});
 
@@ -55,7 +55,7 @@ function Avatar({ person, size = 48 }: { person: FriendPerson; size?: number }) 
     return (
       <Image
         source={{ uri, headers }}
-        style={{ width: size, height: size, borderWidth: 1, borderColor: colors.border }}
+        style={{ width: size, height: size, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill }}
         accessibilityLabel={`Foto de ${person.displayName ?? person.username}`}
       />
     );
@@ -65,7 +65,7 @@ function Avatar({ person, size = 48 }: { person: FriendPerson; size?: number }) 
   return (
     <View
       style={{
-        width: size, height: size, borderWidth: 1, borderColor: colors.border,
+        width: size, height: size, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill,
         alignItems: "center", justifyContent: "center",
       }}
     >
@@ -75,15 +75,23 @@ function Avatar({ person, size = 48 }: { person: FriendPerson; size?: number }) 
 }
 
 export function StoicFriends() {
-  const { client } = useStoic();
-  const { colors, spacing, fontFamily } = useStoicTheme();
-  const [friends, setFriends] = useState<Friend[]>([]);
-  const [received, setReceived] = useState<FriendRequest[]>([]);
-  const [sent, setSent] = useState<FriendRequest[]>([]);
+  const {
+    client,
+    friends: cachedFriends,
+    friendRequests: cachedRequests,
+    accountCache,
+    refreshFriends,
+  } = useStoic();
+  const { colors, spacing, radius, fontFamily } = useStoicTheme();
+  // Copia local da conta: amigos exibidos na hora ao abrir, sem
+  // esperar o servidor; load() atualiza quando ele responder.
+  const [friends, setFriends] = useState<Friend[]>(cachedFriends);
+  const [received, setReceived] = useState<FriendRequest[]>(cachedRequests.received);
+  const [sent, setSent] = useState<FriendRequest[]>(cachedRequests.sent);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<UserSearchResult[]>([]);
   const [searched, setSearched] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!accountCache);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -91,7 +99,10 @@ export function StoicFriends() {
   const text = { color: colors.text, fontFamily } as const;
 
   const load = useCallback(async () => {
-    setLoading(true); setError("");
+    // Com copia local, nao mostra spinner por cima dos amigos ja
+    // exibidos; so busca a versao nova do servidor atras.
+    if (!accountCache) setLoading(true);
+    setError("");
     try {
       const [friendList, requests] = await Promise.all([
         client.listFriends(),
@@ -100,10 +111,15 @@ export function StoicFriends() {
       setFriends(friendList);
       setReceived(requests.received);
       setSent(requests.sent);
+      // Mantem a copia local (provider) igual ao servidor.
+      void refreshFriends();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Nao foi possivel carregar os amigos.");
+      if (!accountCache) {
+        setError(err instanceof Error ? err.message : "Nao foi possivel carregar os amigos.");
+      }
+      // Offline com copia local: segue exibindo a copia, sem erro.
     } finally { setLoading(false); }
-  }, [client]);
+  }, [client, accountCache, refreshFriends]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -136,7 +152,7 @@ export function StoicFriends() {
     return (
       <View
         key={key}
-        style={[styles.row, { borderColor: colors.border, padding: spacing.md, gap: spacing.md }]}
+        style={[styles.row, { borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.md }]}
       >
         <Avatar person={person} />
         <View style={{ flex: 1, gap: 2 }}>

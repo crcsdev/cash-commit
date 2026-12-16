@@ -51,6 +51,12 @@ export type StoicAccountProps = {
   onSyncNow?: () => Promise<boolean>;
   /** Texto do app mostrado na aba Conta (ex.: o que sincroniza). */
   description?: string;
+  /** Esconde o titulo interno "Conta STOIC" quando o app ja mostra o
+   *  nome no popup que envolve o container (sem descricao duplicada). */
+  hideTitle?: boolean;
+  /** Esconde o botao "[ tema claro/escuro ]" quando o app hospedeiro
+   *  ja manda no tema (ex.: CALC, cuja cor vem do tema do app). */
+  hideThemeToggle?: boolean;
   style?: ViewStyle;
 };
 
@@ -59,6 +65,8 @@ export function StoicAccount({
   initialSection = "conta",
   onSyncNow,
   description,
+  hideTitle,
+  hideThemeToggle,
   style,
 }: StoicAccountProps) {
   const {
@@ -70,7 +78,7 @@ export function StoicAccount({
     loginWithKey,
     logout,
   } = useStoic();
-  const { colors, spacing, fontFamily, isDark, toggleTheme } = useStoicTheme();
+  const { colors, spacing, radius, fontFamily, isDark, toggleTheme } = useStoicTheme();
   const [section, setSection] = useState<StoicSection>(initialSection);
 
   // Abrir a conta também atualiza nome/foto que o app reflete fora daqui.
@@ -154,18 +162,24 @@ export function StoicAccount({
 
   return (
     <ScrollView
-      style={[{ backgroundColor: colors.background }, style]}
+      style={[{ backgroundColor: colors.background, borderRadius: radius.xl, overflow: "hidden" }, style]}
       contentContainerStyle={{ padding: spacing.md, gap: spacing.md }}
+      showsVerticalScrollIndicator={false}
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
     >
       <View style={styles.headerRow}>
-        <Text style={[text, { fontSize: 20 }]}>Conta STOIC</Text>
+        {hideTitle ? <View /> : <Text style={[text, { fontSize: 20 }]}>Conta STOIC</Text>}
+        {hideThemeToggle ? null : (
         <Pressable
           accessibilityRole="button"
           onPress={toggleTheme}
-          style={[styles.themeBtn, { borderColor: colors.border }]}
+          style={[styles.themeBtn, { borderColor: colors.border, borderRadius: radius.pill }]}
         >
           <Text style={text}>{isDark ? "[ tema claro ]" : "[ tema escuro ]"}</Text>
         </Pressable>
+        )}
       </View>
 
       {visibleSections.length > 1 ? (
@@ -177,6 +191,7 @@ export function StoicAccount({
               onPress={() => { setSection(value); setError(""); setMessage(""); }}
               style={[styles.tab, {
                 borderColor: colors.border,
+                borderRadius: radius.pill,
                 backgroundColor:
                   activeSection === value ? colors.primary : colors.background,
               }]}

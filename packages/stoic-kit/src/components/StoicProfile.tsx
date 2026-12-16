@@ -3,7 +3,7 @@
 // Extraído do ProfilePage.tsx do app STOIC; a foto é escolhida com o
 // expo-file-system, sem precisar do expo-document-picker.
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Platform, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { pickImageFile } from "../keyFile";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
@@ -12,6 +12,13 @@ import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
 const MAX_AVATAR_BYTES = 256 * 1024;
+
+// Foto grande do perfil: 1/3 da largura da tela (landscape e portrait
+// na mesma regra), teto de 320 e piso de 96. Igual ao ProfilePage do
+// app STOIC; avatares pequenos de lista nao mudam.
+function profilePhotoSize(windowWidth: number): number {
+  return Math.round(Math.min(Math.max(windowWidth / 3, 96), 320));
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -23,19 +30,30 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function StoicProfile() {
-  const { client, refreshProfile } = useStoic();
-  const { colors, spacing, fontFamily } = useStoicTheme();
-  const [profile, setProfile] = useState<StoicProfileData | null>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const {
+    client,
+    refreshProfile,
+    profile: cachedProfile,
+    avatarUri: cachedAvatarUri,
+    accountCache,
+  } = useStoic();
+  const { colors, spacing, radius, fontFamily } = useStoicTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const photoSize = profilePhotoSize(windowWidth);
+  // Copia local da conta: nome/foto exibidos na hora ao abrir;
+  // load() atualiza quando o servidor responder.
+  const [profile, setProfile] = useState<StoicProfileData | null>(cachedProfile);
+  const [displayName, setDisplayName] = useState(cachedProfile?.displayName ?? "");
+  const [avatarUri, setAvatarUri] = useState<string | null>(cachedAvatarUri);
   const [avatarHeaders, setAvatarHeaders] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!accountCache);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true); setError("");
+    if (!accountCache) setLoading(true);
+    setError("");
     try {
       const result = await client.getProfile();
       setProfile(result);
@@ -53,9 +71,12 @@ export function StoicProfile() {
         setAvatarUri(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Nao foi possivel carregar o perfil.");
+      // Offline com copia local: segue exibindo nome/foto guardados.
+      if (!accountCache) {
+        setError(err instanceof Error ? err.message : "Nao foi possivel carregar o perfil.");
+      }
     } finally { setLoading(false); }
-  }, [client]);
+  }, [client, accountCache]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -112,11 +133,12 @@ export function StoicProfile() {
       {avatarUri ? (
         <Image
           source={{ uri: avatarUri, headers: avatarHeaders }}
-          style={[styles.avatar, { borderColor: colors.border }]}
+          style={[styles.avatar, { borderColor: colors.border, borderRadius: radius.pill, width: photoSize, height: photoSize }]}
+          resizeMode="cover"
           accessibilityLabel="Foto de perfil"
         />
       ) : (
-        <View style={[styles.avatar, styles.avatarEmpty, { borderColor: colors.border }]}>
+        <View style={[styles.avatar, styles.avatarEmpty, { borderColor: colors.border, borderRadius: radius.pill, width: photoSize, height: photoSize }]}>
           <Text style={text}>sem foto</Text>
         </View>
       )}
@@ -153,6 +175,6 @@ export function StoicProfile() {
 
 const styles = StyleSheet.create({
   center: { alignItems: "center", gap: 12, paddingVertical: 32 },
-  avatar: { width: 96, height: 96, borderWidth: 1 },
+  avatar: { borderWidth: 1 },
   avatarEmpty: { alignItems: "center", justifyContent: "center" },
 });

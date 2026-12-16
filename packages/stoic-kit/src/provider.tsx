@@ -15,6 +15,12 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import {
+  clearAccountCache,
+  readAccountCache,
+  updateAccountCache,
+  type StoicAccountCache,
+} from "./accountCache";
 import { createStoicClient, type StoicClient } from "./client";
 import {
   createStoicData,
@@ -23,8 +29,18 @@ import {
   type StoicDataState,
 } from "./data";
 import type { StoicConfig, StoicConfigInput } from "./config";
-import { StoicThemeProvider } from "./theme";
-import type { StoicKeyFile, StoicProfile, StoicUser } from "./types";
+import {
+  StoicThemeProvider,
+  type StoicRadius,
+  type StoicThemeColorsOverride,
+} from "./theme";
+import type {
+  Friend,
+  FriendRequest,
+  StoicKeyFile,
+  StoicProfile,
+  StoicUser,
+} from "./types";
 
 export type StoicSession = {
   config: StoicConfig;
@@ -43,6 +59,17 @@ export type StoicSession = {
   /** Recarrega nome/foto do servidor. Nunca lança: offline, mantém o
    *  que já tinha (ou null) e o app segue com o perfil local. */
   refreshProfile: () => Promise<void>;
+  /** Amigos da conta (copia local na hora ao abrir; atualiza quando
+   *  o servidor responder). Vazio fora da conta. */
+  friends: Friend[];
+  friendRequests: { received: FriendRequest[]; sent: FriendRequest[] };
+  /** Recarrega amigos/pedidos do servidor e atualiza a copia local.
+   *  Nunca lanca: offline, mantem a copia local. */
+  refreshFriends: () => Promise<void>;
+  /** Copia local da conta guardada no aparelho (nome/foto/amigos),
+   *  exibida na hora ao abrir e atualizada a cada resposta do
+   *  servidor. null fora da conta ou sem copia ainda. */
+  accountCache: StoicAccountCache | null;
   registerWithKey: (
     username: string,
   ) => Promise<{ keyFile: StoicKeyFile; user: StoicUser }>;
@@ -55,6 +82,13 @@ const StoicContext = createContext<StoicSession | null>(null);
 
 export type StoicProviderProps = {
   config: StoicConfigInput;
+  /** Escala de borderRadius dos containers do kit neste app (ex.:
+   *  { md: 20, pill: 9999 }). Sem isto, tudo quadrado (identidade STOIC). */
+  themeRadius?: Partial<StoicRadius>;
+  /** Paleta propria do app (claro/escuro) para os containers do kit. */
+  themeColors?: StoicThemeColorsOverride;
+  /** Fonte do app; null = fonte do sistema, sem monospace. */
+  themeFontFamily?: string | null;
   /** Chamado depois de criar conta / entrar (ex.: sincronizar o app). */
   onSignIn?: (user: StoicUser) => void | Promise<void>;
   /** Chamado depois de sair da conta. */
@@ -64,6 +98,9 @@ export type StoicProviderProps = {
 
 export function StoicProvider({
   config: configInput,
+  themeRadius,
+  themeColors,
+  themeFontFamily,
   onSignIn,
   onSignOut,
   children,
@@ -91,6 +128,13 @@ export function StoicProvider({
   const [ready, setReady] = useState(false);
   const [profile, setProfile] = useState<StoicProfile | null>(null);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [friendRequests, setFriendRequests] = useState<{
+    received: FriendRequest[];
+    sent: FriendRequest[];
+  }>({ received: [], sent: [] });
+  const [accountCache, setAccountCache] =
+    useState<StoicAccountCache | null>(null);
   // Descarta resposta de perfil que chega depois de sair/trocar de conta.
   const profileRequest = useRef(0);
 
@@ -111,10 +155,53 @@ export function StoicProvider({
       if (profileRequest.current !== request) return;
       setProfile(loaded);
       setAvatarUri(avatar);
+      const cache = await updateAccountCache(
+        client.config.appId,
+        loaded.username,
+        { profile: loaded, avatarUri: avatar },
+      );
+      if (profileRequest.current === request) setAccountCache(cache);
     } catch {
       // API fora do ar: mantém o último perfil conhecido (ou null).
     }
   }, [client]);
+
+  const friendsRequest = useRef(0);
+  const refreshFriends = useCallback(async () => {
+    const request = ++friendsRequest.current;
+    try {
+      const username = await client.getUsername();
+      if (!username || !(await client.getToken())) return;
+      const [friendList, requests] = await Promise.all([
+        client.listFriends(),
+        client.listFriendRequests(),
+      ]);
+      if (friendsRequest.current !== request) return;
+      setFriends(friendList);
+      setFriendRequests(requests);
+      const cache = await updateAccountCache(client.config.appId, username, {
+        friends: friendList,
+        friendRequests: requests,
+      });
+      if (friendsRequest.current === request) setAccountCache(cache);
+    } catch {
+      // API fora do ar: mantem a copia local exibida.
+    }
+  }, [client]);
+
+  /** Exibe a copia local na hora (sem rede) e busca o servidor atras. */
+  const showCachedAccount = useCallback(
+    async (username: string) => {
+      const cache = await readAccountCache(client.config.appId, username);
+      if (!cache) return;
+      setAccountCache(cache);
+      if (cache.profile) setProfile(cache.profile);
+      if (cache.avatarUri) setAvatarUri(cache.avatarUri);
+      setFriends(cache.friends);
+      setFriendRequests(cache.friendRequests);
+    },
+    [client],
+  );
 
   const refreshSession = useCallback(async () => {
     const [token, savedUsername] = await Promise.all([
@@ -123,14 +210,22 @@ export function StoicProvider({
     ]);
     setUsername(token ? savedUsername : null);
     setReady(true);
-    if (token) {
+    if (token && savedUsername) {
+      // Copia local primeiro (nome/foto/amigos na hora), servidor
+      // atualiza atras quando responder.
+      await showCachedAccount(savedUsername);
       void refreshProfile();
+      void refreshFriends();
     } else {
       profileRequest.current++;
+      friendsRequest.current++;
       setProfile(null);
       setAvatarUri(null);
+      setFriends([]);
+      setFriendRequests({ received: [], sent: [] });
+      setAccountCache(null);
     }
-  }, [client, refreshProfile]);
+  }, [client, refreshProfile, refreshFriends, showCachedAccount]);
 
   useEffect(() => {
     void refreshSession();
@@ -147,11 +242,13 @@ export function StoicProvider({
         hasAvatar: Boolean(result.user.hasAvatar),
       });
       setAvatarUri(null);
+      await showCachedAccount(result.user.username);
       void refreshProfile();
+      void refreshFriends();
       await onSignIn?.(result.user);
       return result;
     },
-    [client, onSignIn, refreshProfile],
+    [client, onSignIn, refreshProfile, refreshFriends, showCachedAccount],
   );
 
   const loginWithKey = useCallback(
@@ -165,19 +262,27 @@ export function StoicProvider({
         hasAvatar: Boolean(user.hasAvatar),
       });
       setAvatarUri(null);
+      await showCachedAccount(user.username);
       void refreshProfile();
+      void refreshFriends();
       await onSignIn?.(user);
       return user;
     },
-    [client, onSignIn, refreshProfile],
+    [client, onSignIn, refreshProfile, refreshFriends, showCachedAccount],
   );
 
   const logout = useCallback(async () => {
     await client.logout();
+    // Sair apaga a copia local: nada de exibir a conta anterior.
+    await clearAccountCache(client.config.appId);
     profileRequest.current++;
+    friendsRequest.current++;
     setUsername(null);
     setProfile(null);
     setAvatarUri(null);
+    setFriends([]);
+    setFriendRequests({ received: [], sent: [] });
+    setAccountCache(null);
     await onSignOut?.();
   }, [client, onSignOut]);
 
@@ -191,6 +296,10 @@ export function StoicProvider({
       profile,
       avatarUri,
       refreshProfile,
+      friends,
+      friendRequests,
+      refreshFriends,
+      accountCache,
       registerWithKey,
       loginWithKey,
       logout,
@@ -203,6 +312,10 @@ export function StoicProvider({
       profile,
       avatarUri,
       refreshProfile,
+      friends,
+      friendRequests,
+      refreshFriends,
+      accountCache,
       registerWithKey,
       loginWithKey,
       logout,
@@ -211,7 +324,12 @@ export function StoicProvider({
   );
 
   return (
-    <StoicThemeProvider storageKey={client.config.storageKeys.themePreference}>
+    <StoicThemeProvider
+      storageKey={client.config.storageKeys.themePreference}
+      radiusOverride={themeRadius}
+      colorsOverride={themeColors}
+      fontFamilyOverride={themeFontFamily}
+    >
       <StoicContext.Provider value={value}>{children}</StoicContext.Provider>
     </StoicThemeProvider>
   );
@@ -248,6 +366,16 @@ export function useStoicData<T>(options: StoicDataOptions<T> = {}) {
       createStoicData<T>(client, {
         debounceMs: optionsRef.current.debounceMs,
         fileName: optionsRef.current.fileName,
+        assetKeys: optionsRef.current.assetKeys,
+        ...(options.getAssets
+          ? { getAssets: () => optionsRef.current.getAssets!() }
+          : {}),
+        ...(options.applyAssets
+          ? {
+              applyAssets: (assets) =>
+                optionsRef.current.applyAssets!(assets),
+            }
+          : {}),
         ...(options.getData
           ? {
               getData: () => {
@@ -280,5 +408,5 @@ export function useStoicData<T>(options: StoicDataOptions<T> = {}) {
     })();
   }, [data, signedIn]);
 
-  return { ...state, data, save: data.save, load: data.load, check: data.check, flush: data.flush, resolveConflict: data.resolveConflict };
+  return { ...state, data, save: data.save, load: data.load, check: data.check, flush: data.flush, resolveConflict: data.resolveConflict, downloadAssets: data.downloadAssets };
 }

@@ -26,7 +26,7 @@ export function StoicButton({
   textStyle,
   ...props
 }: StoicButtonProps) {
-  const { colors, spacing, typography, fontFamily } = useStoicTheme();
+  const { colors, spacing, radius, typography, fontFamily } = useStoicTheme();
   const primary = variant === "primary";
   return (
     <Pressable
@@ -42,6 +42,7 @@ export function StoicButton({
           backgroundColor: primary ? colors.primary : colors.background,
           borderWidth: 1,
           borderColor: colors.border,
+          borderRadius: radius.pill,
           opacity: pressed ? 0.6 : 1,
         },
         (disabled || loading) && styles.disabled,

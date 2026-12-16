@@ -28,6 +28,12 @@ Isso já mostra: criar conta com chave, entrar importando o arquivo de
 chave, sair, e as abas Amigos / Perfil / Feedback (feedback também
 funciona sem login, anônimo).
 
+Containers arredondados: por padrão o kit é quadrado (identidade do
+STOIC). Um app com identidade arredondada passa a escala dele no
+provider e os containers do kit (botões, campos, abas, cards, avatares)
+acompanham: `themeRadius={{ md: 20, lg: 24, pill: 9999 }}` no
+`<StoicProvider>`.
+
 ## Instalar num app (Expo)
 
 Os repos ficam lado a lado em `~/projects` no S10e, então a dependência
@@ -215,6 +221,55 @@ próximo `save()` recriar. Estado para a tela: `useStoicDataState(instância)`
 quando a instância vive fora de componente.
 
 
+### Arquivos referenciados pelo JSON (assets)
+
+O `data.json` pode ser só o **índice**: conteúdo grande/binário e
+arquivos de preferência sobem como arquivos separados na mesma pasta
+do app (`users/<id>/<app>/asset-<chave>-<hash>.<ext>`, contam na
+cota) e o envelope guarda a referência. Exemplo real (HIDRATE.SE):
+wallpaper e preferências de tema.
+
+```ts
+const stoicData = createStoicData<Backup>(client, {
+  getData: montarIndice, // JSON sem o wallpaper dentro, só a referência
+  assetKeys: ["wallpaper", "theme"],
+  getAssets: async () => ({
+    wallpaper: { mime: "image/jpeg", base64 }, // ou null = removido
+    theme: { mime: "application/json", text: JSON.stringify({ darkTheme, language }) },
+  }),
+  applyAssets: async (assets) => {
+    // assets.wallpaper?.dataUri / assets.theme?.text; null = removido lá
+  },
+});
+```
+
+Regras: arquivos sobem antes do índice (índice nunca aponta para
+arquivo que não subiu); conteúdo igual não sobe de novo (hash no
+nome); arquivo substituído/removido é apagado depois do índice novo.
+Ao baixar de outro aparelho, `resolveConflict("remote")` baixa e
+aplica os arquivos **antes** de devolver os dados — se falhar, o
+conflito continua aberto. `downloadAssets(envelope)` baixa avulso.
+
+### Cópia local da conta (nome, foto e amigos na hora)
+
+O provider guarda uma cópia local da conta no aparelho
+(`@stoic/account-cache/<appId>`): nome de exibição, foto de perfil
+(data URI), amigos e pedidos. Ao abrir o app, `profile`/`avatarUri`/
+`friends`/`friendRequests` do `useStoic()` já vêm da cópia (exibidos
+na hora, mesmo offline) e são atualizados quando o servidor
+responder (`refreshProfile()`/`refreshFriends()` também atualizam a
+cópia). Sair da conta apaga a cópia; outra conta nunca vê a anterior.
+`StoicFriends`/`StoicProfile` já usam a cópia sem spinner por cima.
+
+### Carteira LSSRT no cliente
+
+`client.getWallet()`, `client.earnWallet(app)` (+1/dia validado no
+servidor; repetir lança erro com `code: "already_earned"`) e
+`client.spendWallet(item)` (preço do catálogo do servidor; códigos
+`insufficient_balance`/`already_owned`/`unknown_item`). Erros da API
+trazem `code`/`status` estáveis (`StoicApiError`). Ver `docs/LSSRT.md`
+no repo STOIC.
+
 ## Cliente sem tela: `createStoicClient`
 
 Para código fora de componente (ex.: o sync do HIDRATE.SE):
@@ -233,7 +288,7 @@ Métodos: `request` (cru, com token), `getToken`, `getUsername`,
 `userAvatarUrl`,
 `getStorage`, `sendFeedback`, `listFriends`, `listFriendRequests`,
 `requestFriend`, `acceptFriend`, `rejectFriend`, `removeFriend`,
-`searchUsers`.
+`searchUsers`, `getWallet`, `earnWallet`, `spendWallet`.
 
 Também exportados: `generateKeyFile`, `parseKeyFile`, `saveKeyFile`,
 `pickKeyFile`, `pickImageFile`, `isValidUsername` e os tipos

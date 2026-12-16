@@ -21,7 +21,12 @@ export const fontFamily = Platform.select({
 });
 
 export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 } as const;
-export const radius = { sm: 0, md: 0, lg: 0, xl: 0, pill: 0 } as const;
+// Raio dos containers (botoes, campos, abas, cards, avatares). O padrao
+// e 0 (quadrado, identidade do STOIC); um app hospedeiro com identidade
+// arredondada passa a escala dele via StoicProvider themeRadius, e os
+// containers do kit acompanham sem mudar o app STOIC.
+export type StoicRadius = { sm: number; md: number; lg: number; xl: number; pill: number };
+export const radius: StoicRadius = { sm: 0, md: 0, lg: 0, xl: 0, pill: 0 };
 export const typography = { brand: 30, heading: 24, title: 20, body: 16, caption: 12 } as const;
 
 const palettes = {
@@ -40,6 +45,12 @@ const palettes = {
 } as const;
 
 export type ThemeColors = { [K in keyof typeof palettes.light]: string };
+// Paleta propria do app hospedeiro (ex.: LSSRT branco/dourado). Sem
+// isto, vale a identidade STOIC acima. Parcial: o que nao vier, herda.
+export type StoicThemeColorsOverride = {
+  light?: Partial<ThemeColors>;
+  dark?: Partial<ThemeColors>;
+};
 export type ThemeMode = keyof typeof palettes;
 export type ThemePreference = "system" | ThemeMode;
 export const themes = palettes;
@@ -50,7 +61,7 @@ export type StoicThemeValue = {
   preference: ThemePreference;
   colors: ThemeColors;
   spacing: typeof spacing;
-  radius: typeof radius;
+  radius: StoicRadius;
   typography: typeof typography;
   fontFamily: string | undefined;
   isDark: boolean;
@@ -62,9 +73,16 @@ const ThemeContext = createContext<StoicThemeValue | null>(null);
 
 export function StoicThemeProvider({
   storageKey = DEFAULT_STORAGE_KEYS.themePreference,
+  radiusOverride,
+  colorsOverride,
+  fontFamilyOverride,
   children,
 }: {
   storageKey?: string;
+  radiusOverride?: Partial<StoicRadius>;
+  colorsOverride?: StoicThemeColorsOverride;
+  /** Fonte do app hospedeiro; null = fonte do sistema (sem monospace). */
+  fontFamilyOverride?: string | null;
   children: ReactNode;
 }) {
   const systemScheme = useColorScheme();
@@ -83,11 +101,23 @@ export function StoicThemeProvider({
       ? systemScheme === "dark" ? "dark" : "light"
       : preference;
 
+  const mergedRadius = useMemo<StoicRadius>(
+    () => ({ ...radius, ...radiusOverride }),
+    [radiusOverride],
+  );
+
+  const mergedColors = useMemo<ThemeColors>(
+    () => ({ ...palettes[mode], ...colorsOverride?.[mode] }),
+    [mode, colorsOverride],
+  );
+
   const value = useMemo<StoicThemeValue>(() => ({
     mode,
     preference,
-    colors: palettes[mode],
-    spacing, radius, typography, fontFamily,
+    colors: mergedColors,
+    spacing, radius: mergedRadius, typography,
+    fontFamily:
+      fontFamilyOverride === null ? undefined : fontFamilyOverride ?? fontFamily,
     isDark: mode === "dark",
     setPreference: (pref) => {
       setPreferenceState(pref);
@@ -98,7 +128,7 @@ export function StoicThemeProvider({
       setPreferenceState(next);
       AsyncStorage.setItem(storageKey, next).catch(() => {});
     },
-  }), [mode, preference, storageKey]);
+  }), [mode, preference, storageKey, mergedRadius, mergedColors, fontFamilyOverride]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

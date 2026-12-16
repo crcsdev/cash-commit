@@ -32,10 +32,15 @@ import {
   isRemoteDivergent,
   nextStoicDataUpdatedAt,
   parseStoicDataEnvelope,
+  planStoicAssetSync,
+  stoicAssetFileName,
+  stoicAssetHash,
+  toDataUri,
+  type StoicDataAssetRef,
   type StoicDataEnvelope,
 } from "./dataLogic";
 
-export type { StoicDataEnvelope } from "./dataLogic";
+export type { StoicDataAssetRef, StoicDataEnvelope } from "./dataLogic";
 
 export type StoicDataStatus =
   | "idle" // logado, ainda nao sincronizou nesta sessao
@@ -66,6 +71,28 @@ export type StoicDataLoadResult<T> =
   | { kind: "remote-newer"; envelope: StoicDataEnvelope<T> }
   | { kind: "local-newer"; envelope: StoicDataEnvelope<T> };
 
+/** Arquivo referenciado pelo JSON (ex.: wallpaper, preferencias de
+ *  tema). O JSON vira o indice: guarda a referencia, o conteudo sobe
+ *  como arquivo na pasta do app (users/<id>/<app>/asset-...). */
+export type StoicAssetInput = {
+  mime: string;
+  /** Conteudo em base64 (imagem/binario)... */
+  base64?: string;
+  /** ...ou texto puro (ex.: JSON de preferencias). Um dos dois. */
+  text?: string;
+};
+
+export type StoicDownloadedAsset = {
+  key: string;
+  mime: string;
+  hash: string;
+  base64: string;
+  /** Pronto para <Image source={{ uri }}> / wallpaper. */
+  dataUri: string;
+  /** Texto decodificado (para mime de texto/JSON), senao null. */
+  text: string | null;
+};
+
 export type StoicDataOptions<T> = {
   /** Espera depois da ultima alteracao antes de subir (padrao 8s). */
   debounceMs?: number;
@@ -73,11 +100,25 @@ export type StoicDataOptions<T> = {
   fileName?: string;
   /** Como montar os dados na hora de subir. Com isso, save() pode ser
    *  chamado sem argumento a cada alteracao e o flush (inclusive o de
-   *  garantia 1x/dia se pendente, e o ao reabrir o app) monta a versao
+   *  garantia de hora em hora se pendente, e o ao reabrir o app) monta a versao
    *  mais fresca sozinho. */
   getData?: () => Promise<T> | T;
   /** Chamado quando um conflito novo aparece (para o app avisar). */
   onConflict?: (conflict: StoicDataConflict<T>) => void;
+  /** Chaves de asset conhecidas (ex.: ["wallpaper", "theme"]): ao
+   *  aplicar o remoto, chave ausente chega null em applyAssets
+   *  (removido no outro aparelho = remover aqui). */
+  assetKeys?: string[];
+  /** Arquivos atuais do app, montados na hora de subir. null numa
+   *  chave = removido (o arquivo antigo e apagado do servidor).
+   *  Conteudo igual ao do servidor nao sobe de novo (hash). */
+  getAssets?: () => Promise<Record<string, StoicAssetInput | null>>;
+  /** Aplica os arquivos baixados do outro aparelho. Chamado por
+   *  resolveConflict("remote") ANTES de devolver os dados; se baixar
+   *  ou aplicar falhar, o conflito continua aberto (nada e perdido). */
+  applyAssets?: (
+    assets: Record<string, StoicDownloadedAsset | null>,
+  ) => Promise<void> | void;
 };
 
 export type StoicData<T> = {
@@ -99,6 +140,12 @@ export type StoicData<T> = {
     choice: "remote" | "local",
     data?: T,
   ) => Promise<T | null>;
+  /** Baixa os arquivos referenciados por um envelope (load/conflito).
+   *  Chaves de assetKeys ausentes vem null. Lanca se um arquivo
+   *  referenciado nao baixar (aplicar pela metade nao vale). */
+  downloadAssets: (
+    envelope: StoicDataEnvelope<T>,
+  ) => Promise<Record<string, StoicDownloadedAsset | null>>;
   /** Le sessao + metadados salvos e atualiza o estado (sem rede). */
   refresh: () => Promise<StoicDataState<T>>;
   getState: () => StoicDataState<T>;
@@ -112,7 +159,7 @@ export type StoicData<T> = {
 type Meta = { baseUpdatedAt: string | null; lastSyncedAt: string | null };
 type RemoteFile = { id: string; name: string; appId?: string; deletedAt?: string | null; uploadedAt: string };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 export function createStoicData<T>(
   client: StoicClient,
@@ -232,26 +279,49 @@ export function createStoicData<T>(
     return { envelope: best, fileIds: candidates.map((file) => file.id) };
   }
 
-  async function upload(content: string): Promise<string> {
+  const base64ToBytes = (base64: string): Uint8Array => {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  };
+
+  const bytesToBase64 = (bytes: Uint8Array): string => {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+
+  const textToBase64 = (text: string): string =>
+    bytesToBase64(new TextEncoder().encode(text));
+
+  async function uploadFile(
+    name: string,
+    mime: string,
+    content: string | Uint8Array,
+  ): Promise<string> {
     const headers = await client.authHeaders();
     const form = new FormData();
     let tempFile: File | null = null;
     if (Platform.OS === "web") {
       form.append(
         "file",
-        new Blob([content], { type: "application/json" }),
-        fileName,
+        new Blob([content as BlobPart], { type: mime }),
+        name,
       );
     } else {
       // Nativo: FormData precisa de um arquivo de verdade (uri). O
       // temporario e apagado logo depois do upload.
-      tempFile = new File(Paths.cache, `stoic-data-${appId}.json`);
+      tempFile = new File(Paths.cache, `stoic-upload-${appId}-${name}`);
       tempFile.create({ overwrite: true });
       await tempFile.write(content);
       form.append("file", {
         uri: tempFile.uri,
-        name: fileName,
-        type: "application/json",
+        name,
+        type: mime,
       } as unknown as Blob);
     }
     try {
@@ -277,6 +347,95 @@ export function createStoicData<T>(
         // Temporario no cache: o sistema limpa depois.
       }
     }
+  }
+
+  const upload = (content: string): Promise<string> =>
+    uploadFile(fileName, "application/json", content);
+
+  /** Sobe os assets que mudaram e devolve as referencias do indice
+   *  novo + arquivos antigos para apagar (depois do indice subir). */
+  async function syncAssets(
+    remoteRefs: StoicDataAssetRef[],
+  ): Promise<{ refs: StoicDataAssetRef[]; deleteFileIds: string[] }> {
+    if (!options.getAssets) {
+      // App nao usa mais assets: limpa os referenciados antigos.
+      return { refs: [], deleteFileIds: remoteRefs.map((r) => r.fileId) };
+    }
+    const inputs = await options.getAssets();
+    const prepared = new Map<
+      string,
+      { mime: string; base64: string; hash: string; size: number }
+    >();
+    const localHashes: Record<string, string | null> = {};
+    for (const key of options.assetKeys ?? []) localHashes[key] = null;
+    for (const [key, input] of Object.entries(inputs)) {
+      if (!input) {
+        localHashes[key] = null;
+        continue;
+      }
+      const base64 = input.base64 ?? textToBase64(input.text ?? "");
+      const hash = stoicAssetHash(base64);
+      prepared.set(key, {
+        mime: input.mime,
+        base64,
+        hash,
+        size: base64ToBytes(base64).length,
+      });
+      localHashes[key] = hash;
+    }
+    const plan = planStoicAssetSync(localHashes, remoteRefs);
+    const refs = [...plan.reuse];
+    for (const key of plan.uploadKeys) {
+      const asset = prepared.get(key);
+      if (!asset) continue;
+      const name = stoicAssetFileName(key, asset.hash, asset.mime);
+      const fileId = await uploadFile(
+        name,
+        asset.mime,
+        base64ToBytes(asset.base64),
+      );
+      refs.push({
+        key,
+        fileName: name,
+        fileId,
+        mime: asset.mime,
+        hash: asset.hash,
+        size: asset.size,
+      });
+    }
+    return { refs, deleteFileIds: plan.deleteFileIds };
+  }
+
+  async function downloadAssets(
+    envelope: StoicDataEnvelope<T>,
+  ): Promise<Record<string, StoicDownloadedAsset | null>> {
+    const result: Record<string, StoicDownloadedAsset | null> = {};
+    for (const key of options.assetKeys ?? []) result[key] = null;
+    const headers = await client.authHeaders();
+    for (const ref of envelope.assets ?? []) {
+      const response = await fetch(
+        `${client.config.apiUrl}/files/${encodeURIComponent(ref.fileId)}/download`,
+        { headers },
+      );
+      if (!response.ok) {
+        throw new Error(
+          `Nao foi possivel baixar o arquivo "${ref.key}" (${response.status}).`,
+        );
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const base64 = bytesToBase64(bytes);
+      const isText =
+        ref.mime.startsWith("text/") || ref.mime === "application/json";
+      result[ref.key] = {
+        key: ref.key,
+        mime: ref.mime,
+        hash: ref.hash,
+        base64,
+        dataUri: toDataUri(ref.mime, base64),
+        text: isText ? new TextDecoder().decode(bytes) : null,
+      };
+    }
+    return result;
   }
 
   async function deletePermanently(id: string): Promise<void> {
@@ -351,6 +510,10 @@ export function createStoicData<T>(
           options.onConflict?.(conflict);
           return false;
         }
+        // Arquivos primeiro, indice (data.json) depois: o indice novo
+        // nunca aponta para arquivo que ainda nao subiu. Conteudo
+        // igual reaproveita a referencia (nao re-sobe wallpaper igual).
+        const assets = await syncAssets(remote.envelope?.assets ?? []);
         const envelope: StoicDataEnvelope<T> = {
           version: 1,
           updatedAt: nextStoicDataUpdatedAt(
@@ -360,13 +523,19 @@ export function createStoicData<T>(
           ),
           deviceId: device,
           data,
+          ...(assets.refs.length > 0 ? { assets: assets.refs } : {}),
         };
         const newId = await upload(JSON.stringify(envelope));
         // Um data.json so: apaga os antigos (best effort; se sobrar
         // algum, o load pega o updatedAt mais novo e o proximo save limpa).
+        // Assets substituidos/removidos idem, so depois do indice novo.
+        const keepFileIds = new Set([
+          newId,
+          ...assets.refs.map((ref) => ref.fileId),
+        ]);
         await Promise.all(
-          remote.fileIds
-            .filter((id) => id !== newId)
+          [...remote.fileIds, ...assets.deleteFileIds]
+            .filter((id) => !keepFileIds.has(id))
             .map((id) => deletePermanently(id)),
         );
         const now = new Date().toISOString();
@@ -457,6 +626,22 @@ export function createStoicData<T>(
     const conflict = state.conflict;
     if (!conflict) return null;
     if (choice === "remote") {
+      // Baixa e aplica os arquivos referenciados ANTES de aceitar o
+      // indice: se falhar, o conflito continua aberto e nada se perde.
+      if (options.applyAssets) {
+        try {
+          await options.applyAssets(await downloadAssets(conflict.remote));
+        } catch (err) {
+          setState({
+            status: "error",
+            error:
+              err instanceof Error
+                ? err.message
+                : "Erro ao baixar os arquivos do outro aparelho.",
+          });
+          return null;
+        }
+      }
       const username = (await client.getUsername()) ?? "session";
       const now = new Date().toISOString();
       await writeMeta(username, {
@@ -504,18 +689,14 @@ export function createStoicData<T>(
     return state;
   }
 
-  // Garantia 1x/dia se pendente (app aberto por muito tempo sem o
-  // debounce ter conseguido subir, ex.: rede fora): confere de hora em
-  // hora e tenta de novo quando faz um dia da ultima sincronizacao ou
-  // do inicio da pendencia.
-  const dailyTimer = setInterval(() => {
-    const pendingSince = state.pendingSince;
-    if (!pendingSince || state.conflict) return;
-    const last = state.lastSyncedAt
-      ? Date.parse(state.lastSyncedAt)
-      : Date.parse(pendingSince);
-    if (Date.now() - last >= DAY_MS) void flush();
-  }, 60 * 60 * 1000);
+  // Backup automatico: cada alteracao sobe apos o debounce (save).
+  // Se ficar pendente (rede fora, app aberto por muito tempo), a
+  // garantia e de hora em hora: tenta de novo a cada hora ate subir,
+  // sem esperar um dia. Conflito nunca e resolvido sozinho.
+  const hourlyTimer = setInterval(() => {
+    if (!state.pendingSince || state.conflict) return;
+    void flush();
+  }, HOUR_MS);
 
   return {
     save,
@@ -523,6 +704,7 @@ export function createStoicData<T>(
     check: load,
     flush,
     resolveConflict,
+    downloadAssets,
     refresh,
     getState: () => state,
     subscribe: (listener) => {
@@ -538,7 +720,7 @@ export function createStoicData<T>(
     },
     dispose: () => {
       if (timer) clearTimeout(timer);
-      clearInterval(dailyTimer);
+      clearInterval(hourlyTimer);
       listeners.clear();
     },
   };

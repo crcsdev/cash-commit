@@ -17,7 +17,7 @@ const TYPES: [FeedbackType, string][] = [
 
 export function StoicFeedback({ appId }: { appId?: string }) {
   const { client } = useStoic();
-  const { colors, spacing, fontFamily } = useStoicTheme();
+  const { colors, spacing, radius, fontFamily } = useStoicTheme();
   const [type, setType] = useState<FeedbackType>("bug");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -51,6 +51,7 @@ export function StoicFeedback({ appId }: { appId?: string }) {
             onPress={() => setType(value)}
             style={[styles.chip, {
               borderColor: colors.border,
+              borderRadius: radius.pill,
               backgroundColor: type === value ? colors.primary : colors.background,
             }]}
           >
@@ -70,6 +71,7 @@ export function StoicFeedback({ appId }: { appId?: string }) {
         accessibilityLabel="Mensagem de feedback"
         style={[styles.input, {
           borderColor: colors.border,
+          borderRadius: radius.lg,
           color: colors.text,
           fontFamily,
           backgroundColor: colors.background,

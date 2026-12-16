@@ -3,7 +3,8 @@
 export type StoicUser = {
   id: string | number;
   username: string;
-  quotaBytes?: number;
+  quotaBytes?: number | null;
+  unlimited?: boolean;
   displayName?: string | null;
   hasAvatar?: boolean;
   isAdmin?: boolean;
@@ -23,8 +24,27 @@ export type StoicProfile = {
 
 export type Profile = StoicProfile;
 
+// Assinatura de espaco extra com LSSRT: +1 GB por 30 dias;
+// recompra ativa estende o prazo (ver docs/LSSRT.md no repo).
+export type StoragePackage = {
+  id: number;
+  bytes: number;
+  startsAt: string;
+  expiresAt: string;
+  extended?: boolean;
+  previousExpiresAt?: string;
+};
+
 export type StorageUsage = {
-  quotaBytes: number;
+  unlimited?: boolean;
+  maxFileSizeBytes?: number | null;
+  /** Cota efetiva: base + extra ativo (null = ilimitado). */
+  quotaBytes: number | null;
+  baseQuotaBytes?: number;
+  extraQuotaBytes?: number;
+  storagePackages?: StoragePackage[];
+  extraNextExpiresAt?: string | null;
+  extraExpiresAt?: string | null;
   usedBytes: number;
   filesBytes: number;
   trashBytes: number;
@@ -91,4 +111,50 @@ export type UserSearchResult = FriendPerson & {
 export type AuthResponse = {
   token: string;
   user: StoicUser;
+};
+
+// ----- Carteira LSSRT (saldo e catalogo moram no servidor) -----
+
+export type WalletSummary = {
+  currency: "LSSRT";
+  balance: number;
+  earnedToday: Record<string, boolean>;
+  earnApps: Record<string, number>;
+  limits: { maxTransfer: number; dailyTransferLimit: number };
+  /** Catalogo: item -> preco em LSSRT (fixo no servidor). Inclui
+   *  "stoic-storage-1gb" (7 = +1 GB por 30 dias, repetivel). */
+  shop: Record<string, number>;
+  /** Itens cosmeticos ja comprados pela conta (para sempre). */
+  ownedItems: string[];
+  /** Espaco extra ativo comprado com LSSRT (recompra estende). */
+  storage: WalletStorage;
+  /** Cartao ficticio da conta (numero para mostrar); null sem cartao.
+   *  A senha do cartao nunca vem do servidor. */
+  card: WalletCard | null;
+};
+
+export type WalletCard = {
+  number: string;
+  last4: string;
+  createdAt: string;
+};
+
+export type WalletStorage = {
+  item: string;
+  price: number;
+  packageBytes: number;
+  packageDays: number;
+  baseQuotaBytes: number;
+  extraBytes: number;
+  quotaBytes: number;
+  packages: StoragePackage[];
+  nextExpiresAt: string | null;
+  expiresAt: string | null;
+};
+
+export type WalletEarnResult = WalletSummary & { earned: number; app: string };
+export type WalletSpendResult = WalletSummary & {
+  item: string;
+  price: number;
+  storagePackage?: StoragePackage;
 };

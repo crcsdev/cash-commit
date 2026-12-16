@@ -8,6 +8,21 @@
 // e perder o arquivo de chave = perder a conta.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import nacl from "tweetnacl";
+
+// PRNG do tweetnacl: na web existe crypto.getRandomValues; no React
+// Native NAO existe fonte aleatoria padrao e gerar chave estoura
+// "no PRNG". O app nativo precisa ligar o expo-crypto uma vez na
+// entrada (nacl.setPRNG com getRandomBytes) — o STOIC faz isso em
+// react-native/src/typeScript/Prng.ts. Aqui so aproveitamos o
+// getRandomValues quando ele existe, sem sobrescrever o do app.
+try {
+  const c = (globalThis as { crypto?: Crypto }).crypto;
+  if (c && typeof c.getRandomValues === "function") {
+    nacl.setPRNG((x: Uint8Array, n: number) => {
+      c.getRandomValues(x.subarray(0, n) as Uint8Array<ArrayBuffer>);
+    });
+  }
+} catch { /* app nativo liga o proprio PRNG */ }
 import {
   resolveStoicConfig,
   type StoicConfig,
@@ -25,12 +40,21 @@ import type {
   StoicUser,
   StorageUsage,
   UserSearchResult,
+  WalletEarnResult,
+  WalletSpendResult,
+  WalletSummary,
 } from "./types";
 
 type ApiError = {
   error?: string;
   message?: string;
+  /** Codigo estavel do servidor (ex.: "already_earned",
+   *  "insufficient_balance", "already_owned"), para o app traduzir. */
+  code?: string;
 };
+
+/** Erro da API com o `code` estavel do servidor e o status HTTP. */
+export type StoicApiError = Error & { code?: string; status?: number };
 
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = "";
@@ -92,9 +116,12 @@ export function createStoicClient(input: StoicConfigInput) {
     const data = (await response.json().catch(() => ({}))) as T & ApiError;
 
     if (!response.ok) {
-      throw new Error(
+      const error = new Error(
         data.error || data.message || `Request failed (${response.status})`,
-      );
+      ) as StoicApiError;
+      error.code = data.code;
+      error.status = response.status;
+      throw error;
     }
 
     return data;
@@ -291,6 +318,45 @@ export function createStoicClient(input: StoicConfigInput) {
 
     async removeFriend(friendshipId: number): Promise<void> {
       await request(`/friends/${friendshipId}`, { method: "DELETE" }, true);
+    },
+
+    // ----- Carteira LSSRT (saldo/catalogo validados no servidor) -----
+
+    async getWallet(): Promise<WalletSummary> {
+      return request<WalletSummary>("/wallet", {}, true);
+    },
+
+    /** Credita a recompensa diaria do app (valor do servidor).
+     *  Repetir no mesmo dia lanca StoicApiError code "already_earned"
+     *  (409) — trate como "ja ganhou hoje", nao como erro do usuario. */
+    async earnWallet(app: string): Promise<WalletEarnResult> {
+      return request<WalletEarnResult>(
+        "/wallet/earn",
+        { method: "POST", body: JSON.stringify({ app }) },
+        true,
+      );
+    },
+
+    /** Compra item do catalogo pelo preco do servidor, com a senha
+     *  do cartao LSSRT (exigida nas lojas). Cosmetico ja comprado:
+     *  "already_owned". O pacote "stoic-storage-1gb" (7 LSSRT =
+     *  +1 GB por 30 dias) e repetivel e estende o prazo.
+     *  Sem saldo: "insufficient_balance"; fora do catalogo:
+     *  "unknown_item"; sem cartao: "card_required"; senha errada:
+     *  "wrong_pin"; cartao travado: "card_locked". */
+    async spendWallet(
+      item: string,
+      pin?: string,
+      idempotencyKey?: string,
+    ): Promise<WalletSpendResult> {
+      return request<WalletSpendResult>(
+        "/wallet/spend",
+        {
+          method: "POST",
+          body: JSON.stringify({ item, pin, idempotencyKey }),
+        },
+        true,
+      );
     },
 
     async searchUsers(q: string): Promise<UserSearchResult[]> {

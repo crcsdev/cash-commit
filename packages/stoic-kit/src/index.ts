@@ -16,6 +16,7 @@ export {
   generateKeyFile,
   isValidUsername,
   parseKeyFile,
+  type StoicApiError,
   type StoicClient,
 } from "./client";
 
@@ -32,14 +33,24 @@ export {
 
 export {
   createStoicData,
+  type StoicAssetInput,
   type StoicData,
+  type StoicDataAssetRef,
   type StoicDataConflict,
   type StoicDataEnvelope,
   type StoicDataLoadResult,
   type StoicDataOptions,
   type StoicDataState,
   type StoicDataStatus,
+  type StoicDownloadedAsset,
 } from "./data";
+export {
+  parseDataUri,
+  planStoicAssetSync,
+  stoicAssetFileName,
+  stoicAssetHash,
+  toDataUri,
+} from "./dataLogic";
 
 export {
   fontFamily,
@@ -52,6 +63,8 @@ export {
   typography,
   useStoicTheme,
   useTheme,
+  type StoicRadius,
+  type StoicThemeColorsOverride,
   type StoicThemeValue,
   type ThemeColors,
   type ThemeMode,
@@ -77,7 +90,15 @@ export type {
   StoicKeyFile,
   StoicProfile as StoicProfileData,
   StoicUser,
+  StoragePackage,
   StorageUsage,
   User,
   UserSearchResult,
+  WalletEarnResult,
+  WalletSpendResult,
+  WalletStorage,
+  WalletCard,
+  WalletSummary,
 } from "./types";
+
+export type { StoicAccountCache } from "./accountCache";
