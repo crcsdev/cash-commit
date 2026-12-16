@@ -75,12 +75,16 @@ jobs:
           if [ -z "$VC" ]; then VC=$(( ${{ github.run_number }} + 0 )); fi
           echo "version_code=$VC" >> "$GITHUB_OUTPUT"
           echo "versionCode desta build: $VC"
+          VN=$(TZ=America/Sao_Paulo date +%Y.%m.%d)
+          echo "version_name=$VN" >> "$GITHUB_OUTPUT"
+          echo "versionName desta build: $VN"
           python3 - <<EOF
           import json, os
           vc = int("$VC")
           app_json = "./app.json"
           if os.path.exists(app_json):
               d = json.load(open(app_json))
+              d["expo"]["version"] = "$VN"
               d["expo"].setdefault("android", {})["versionCode"] = vc
               json.dump(d, open(app_json, "w"), indent=2, ensure_ascii=False)
           eas_json = "./eas.json"
