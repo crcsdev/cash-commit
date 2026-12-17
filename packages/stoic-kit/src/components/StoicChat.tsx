@@ -144,9 +144,14 @@ function useWebKeyboardInset(): number {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
     const viewport = window.visualViewport;
     if (!viewport) return;
+    let baseline = viewport.height;
     const update = () => {
-      const covered = window.innerHeight - viewport.height - viewport.offsetTop;
-      setInset(covered > 40 ? Math.round(covered) : 0);
+      const focused = document.activeElement;
+      const typing = focused && (focused.tagName === "INPUT" || focused.tagName === "TEXTAREA");
+      if (!typing) baseline = viewport.height;
+      else baseline = Math.max(baseline, viewport.height);
+      const covered = baseline - viewport.height;
+      setInset(typing && covered > 40 ? Math.round(covered) : 0);
     };
     update();
     viewport.addEventListener("resize", update);

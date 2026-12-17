@@ -106,9 +106,9 @@ export const visibleAreaAboveKeyboard = (
   offsetTop: number,
   height: number,
 ): VisibleArea | null => {
-  const fullHeight = Math.max(baselineHeight, innerHeight, offsetTop + height);
+  const fullHeight = Math.max(baselineHeight, height); void innerHeight; void offsetTop;
   if (fullHeight - height <= KEYBOARD_MIN_SHRINK) return null;
-  return { top: Math.max(0, offsetTop), height, fullHeight };
+  return { top: 0, height, fullHeight };
 };
 
 // Mede o topo (coordenadas da janela) do botao que abre o filho e

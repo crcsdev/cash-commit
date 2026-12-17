@@ -53,21 +53,6 @@ export const scrollFocusedFieldIntoView = (delay = 350) => {
   }, delay);
 };
 
-const standaloneScreenHeight = (vvWidth: number, vvHeight: number): number => {
-  try {
-    const nav = window.navigator as Navigator & { standalone?: boolean };
-    const standalone =
-      nav.standalone === true ||
-      window.matchMedia("(display-mode: standalone)").matches ||
-      window.matchMedia("(display-mode: fullscreen)").matches;
-    if (!standalone) return 0;
-    return vvWidth <= vvHeight
-      ? Math.max(window.screen.width, window.screen.height)
-      : Math.min(window.screen.width, window.screen.height);
-  } catch {
-    return 0;
-  }
-};
 
 export const useKeyboardArea = (enabled = true): VisibleArea | null => {
   const [area, setArea] = useState<VisibleArea | null>(null);
@@ -111,10 +96,7 @@ export const useKeyboardArea = (enabled = true): VisibleArea | null => {
         return;
       }
       sharedBaseline = Math.max(sharedBaseline, vv.height);
-      const baseline = Math.max(
-        sharedBaseline,
-        standaloneScreenHeight(vv.width, vv.height),
-      );
+      const baseline = sharedBaseline;
       const next = visibleAreaAboveKeyboard(
         baseline,
         window.innerHeight,
