@@ -27,6 +27,10 @@ export const spacing = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 } as cons
 // containers do kit acompanham sem mudar o app STOIC.
 export type StoicRadius = { sm: number; md: number; lg: number; xl: number; pill: number };
 export const radius: StoicRadius = { sm: 0, md: 0, lg: 0, xl: 0, pill: 0 };
+// Design simples (Material You): cantos bem arredondados, fonte do
+// sistema e paleta tonal. O avancado e o visual historico acima.
+export type DesignMode = "simple" | "advanced";
+export const simpleRadius: StoicRadius = { sm: 12, md: 16, lg: 24, xl: 28, pill: 999 };
 export const typography = { brand: 30, heading: 24, title: 20, body: 16, caption: 12 } as const;
 
 const palettes = {
@@ -51,6 +55,22 @@ export type StoicThemeColorsOverride = {
   light?: Partial<ThemeColors>;
   dark?: Partial<ThemeColors>;
 };
+const simplePalettes = {
+  light: {
+    background: "#F8F9FF", surface: "#FFFFFF", surfaceSecondary: "#E8DEF8",
+    text: "#1D1B20", textSecondary: "#49454F", border: "#CAC4D0",
+    primary: "#6750A4", onPrimary: "#FFFFFF", danger: "#BA1A1A",
+    overlay: "rgba(29, 27, 32, 0.45)",
+  },
+  dark: {
+    background: "#141218", surface: "#211F26", surfaceSecondary: "#36343B",
+    text: "#E6E0E9", textSecondary: "#CAC4D0", border: "#49454F",
+    primary: "#D0BCFF", onPrimary: "#381E72", danger: "#FFB4AB",
+    overlay: "rgba(0, 0, 0, 0.65)",
+  },
+} as const;
+export const stoicSimplePalettes = simplePalettes;
+
 export type ThemeMode = keyof typeof palettes;
 export type ThemePreference = "system" | ThemeMode;
 export const themes = palettes;
@@ -65,6 +85,9 @@ export type StoicThemeValue = {
   typography: typeof typography;
   fontFamily: string | undefined;
   isDark: boolean;
+  design: DesignMode;
+  isSimple: boolean;
+  setDesign: (design: DesignMode) => void;
   setPreference: (pref: ThemePreference) => void;
   toggleTheme: () => void;
 };
@@ -76,6 +99,7 @@ export function StoicThemeProvider({
   radiusOverride,
   colorsOverride,
   fontFamilyOverride,
+  designStorageKey = "@stoic/design_mode",
   children,
 }: {
   storageKey?: string;
@@ -83,10 +107,15 @@ export function StoicThemeProvider({
   colorsOverride?: StoicThemeColorsOverride;
   /** Fonte do app hospedeiro; null = fonte do sistema (sem monospace). */
   fontFamilyOverride?: string | null;
+  /** Chave da escolha simples x avancado neste aparelho. */
+  designStorageKey?: string;
   children: ReactNode;
 }) {
   const systemScheme = useColorScheme();
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
+  // Padrao avancado: quem ja usa nao muda nada sem escolher. Conta
+  // nova escolhe na criacao e a escolha fica salva aqui.
+  const [design, setDesignState] = useState<DesignMode>("advanced");
 
   useEffect(() => {
     AsyncStorage.getItem(storageKey).then((saved) => {
@@ -96,19 +125,25 @@ export function StoicThemeProvider({
     }).catch(() => {});
   }, [storageKey]);
 
+  useEffect(() => {
+    AsyncStorage.getItem(designStorageKey).then((saved) => {
+      if (saved === "simple" || saved === "advanced") setDesignState(saved);
+    }).catch(() => {});
+  }, [designStorageKey]);
+
   const mode: ThemeMode =
     preference === "system"
       ? systemScheme === "dark" ? "dark" : "light"
       : preference;
 
   const mergedRadius = useMemo<StoicRadius>(
-    () => ({ ...radius, ...radiusOverride }),
-    [radiusOverride],
+    () => ({ ...(design === "simple" ? simpleRadius : radius), ...radiusOverride }),
+    [design, radiusOverride],
   );
 
   const mergedColors = useMemo<ThemeColors>(
-    () => ({ ...palettes[mode], ...colorsOverride?.[mode] }),
-    [mode, colorsOverride],
+    () => ({ ...(design === "simple" ? simplePalettes[mode] : palettes[mode]), ...colorsOverride?.[mode] }),
+    [design, mode, colorsOverride],
   );
 
   const value = useMemo<StoicThemeValue>(() => ({
@@ -117,8 +152,16 @@ export function StoicThemeProvider({
     colors: mergedColors,
     spacing, radius: mergedRadius, typography,
     fontFamily:
-      fontFamilyOverride === null ? undefined : fontFamilyOverride ?? fontFamily,
+      fontFamilyOverride === null || design === "simple"
+        ? undefined
+        : fontFamilyOverride ?? fontFamily,
     isDark: mode === "dark",
+    design,
+    isSimple: design === "simple",
+    setDesign: (next) => {
+      setDesignState(next);
+      AsyncStorage.setItem(designStorageKey, next).catch(() => {});
+    },
     setPreference: (pref) => {
       setPreferenceState(pref);
       AsyncStorage.setItem(storageKey, pref).catch(() => {});
@@ -128,7 +171,7 @@ export function StoicThemeProvider({
       setPreferenceState(next);
       AsyncStorage.setItem(storageKey, next).catch(() => {});
     },
-  }), [mode, preference, storageKey, mergedRadius, mergedColors, fontFamilyOverride]);
+  }), [mode, preference, storageKey, design, designStorageKey, mergedRadius, mergedColors, fontFamilyOverride]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
@@ -145,6 +188,7 @@ export function useStoicTheme(): StoicThemeValue {
   return {
     mode, preference: "system", colors: palettes[mode],
     spacing, radius, typography, fontFamily, isDark: mode === "dark",
+    design: "advanced", isSimple: false, setDesign: () => {},
     setPreference: () => {}, toggleTheme: () => {},
   };
 }

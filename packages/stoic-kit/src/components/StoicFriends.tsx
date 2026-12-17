@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   Image,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -100,6 +101,10 @@ export function StoicFriends() {
   const [results, setResults] = useState<UserSearchResult[]>([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(!accountCache);
+  const [profileFriend, setProfileFriend] = useState<Friend | null>(null);
+  const [shares, setShares] = useState<
+    Awaited<ReturnType<typeof client.listFileShares>>["received"]
+  >([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -112,10 +117,12 @@ export function StoicFriends() {
     if (!accountCache) setLoading(true);
     setError("");
     try {
-      const [friendList, requests] = await Promise.all([
+      const [friendList, requests, fileShares] = await Promise.all([
         client.listFriends(),
         client.listFriendRequests(),
+        client.listFileShares().catch(() => ({ received: [], sent: [] })),
       ]);
+      setShares(fileShares.received);
       setFriends(friendList);
       setReceived(requests.received);
       setSent(requests.sent);
@@ -156,23 +163,67 @@ export function StoicFriends() {
     } finally { setBusy(false); }
   }
 
-  function personRow(person: FriendPerson, actions: ReactNode, key: string) {
+  function personRow(person: FriendPerson, actions: ReactNode, key: string, friend?: Friend) {
     return (
       <View
         key={key}
         style={[styles.row, { borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.md }]}
       >
-        <StoicAvatar person={person} />
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={text}>{person.displayName ?? person.username}</Text>
-          <StoicUsername username={person.username} isAdmin={person.isAdmin} textStyle={text} />
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Perfil de ${person.displayName ?? person.username}`}
+          disabled={!friend}
+          onPress={() => friend && setProfileFriend(friend)}
+          style={({ pressed }) => ({
+            flexDirection: "row", alignItems: "center", gap: spacing.md,
+            flex: 1, opacity: pressed ? 0.6 : 1,
+          })}
+        >
+          <StoicAvatar person={person} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={text}>{person.displayName ?? person.username}</Text>
+            <StoicUsername username={person.username} isAdmin={person.isAdmin} textStyle={text} />
+            {person.status ? <Text style={text}>{person.status}</Text> : null}
+          </View>
+        </Pressable>
         <View style={{ gap: spacing.sm }}>{actions}</View>
       </View>
     );
   }
 
   if (loading) return <ActivityIndicator color={colors.text} />;
+
+  if (profileFriend) {
+    const friend = profileFriend;
+    return (
+      <View style={{ gap: spacing.md }}>
+        <StoicButton title="[ < voltar ]" variant="secondary"
+          onPress={() => setProfileFriend(null)} />
+        <View style={{ alignItems: "center", gap: spacing.sm }}>
+          <StoicAvatar person={friend} size={120} />
+          <Text style={[text, { fontSize: 22 }]}>
+            {friend.displayName ?? friend.username}
+          </Text>
+          <StoicUsername username={friend.username} isAdmin={friend.isAdmin} textStyle={text} />
+          {friend.status ? <Text style={text}>{friend.status}</Text> : null}
+          {friend.since ? (
+            <Text style={text}>
+              {`Amigos desde ${new Date(friend.since).toLocaleDateString()}`}
+            </Text>
+          ) : null}
+        </View>
+        {message ? <Text style={text}>{message}</Text> : null}
+        {error ? (
+          <Text accessibilityRole="alert" style={{ color: colors.danger, fontFamily }}>{error}</Text>
+        ) : null}
+        <StoicButton title="Remover amigo" variant="secondary" loading={busy}
+          onPress={() => void run(async () => {
+            await client.removeFriend(friend.friendshipId);
+            setProfileFriend(null);
+          }, `@${friend.username} removido dos amigos.`)} />
+      </View>
+    );
+  }
 
   return (
     <View style={{ gap: spacing.md }}>
@@ -266,6 +317,32 @@ export function StoicFriends() {
         </>
       ) : null}
 
+      {shares.length > 0 ? (
+        <>
+          <Text style={text}>Arquivos compartilhados com voce ({shares.length})</Text>
+          {shares.map((share) => (
+            <View key={share.id} style={[styles.row, { borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.md }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={text}>{share.file.name}</Text>
+                <Text style={text}>de @{share.from?.username ?? "?"}</Text>
+              </View>
+              <View style={{ gap: spacing.sm }}>
+                <StoicButton title="Aceitar" loading={busy}
+                  onPress={() => void run(
+                    () => client.acceptFileShare(share.id),
+                    "Arquivo recebido na sua galeria.",
+                  )} />
+                <StoicButton title="Recusar" variant="secondary" loading={busy}
+                  onPress={() => void run(
+                    () => client.rejectFileShare(share.id),
+                    "Compartilhamento recusado.",
+                  )} />
+              </View>
+            </View>
+          ))}
+        </>
+      ) : null}
+
       <Text style={text}>Amigos ({friends.length})</Text>
       {friends.length === 0 ? (
         <Text style={text}>
@@ -281,7 +358,7 @@ export function StoicFriends() {
             `@${friend.username} removido dos amigos.`,
           )}
         />
-      ), `friend-${friend.friendshipId}`))}
+      ), `friend-${friend.friendshipId}`, friend))}
     </View>
   );
 }

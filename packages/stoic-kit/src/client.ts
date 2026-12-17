@@ -36,7 +36,9 @@ import type {
   Friend,
   FriendRequest,
   StoicChatFriend,
+  StoicChatGroup,
   StoicConversation,
+  StoicFileShare,
   StoicKeyFile,
   StoicLegalStatus,
   StoicMessage,
@@ -95,6 +97,12 @@ export function isValidUsername(username: string): boolean {
   return /^[a-zA-Z0-9_]{3,30}$/.test(username);
 }
 
+/** Filtra enquanto digita: so letras, numeros e _, no maximo 30.
+ *  Espaco e qualquer outro caractere nem entram no campo. */
+export function sanitizeUsername(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 30);
+}
+
 export function createStoicClient(input: StoicConfigInput) {
   const config: StoicConfig = resolveStoicConfig(input);
   const keys = config.storageKeys;
@@ -136,6 +144,34 @@ export function createStoicClient(input: StoicConfigInput) {
       [keys.token, token],
       [keys.username, username],
     ]);
+  }
+
+  async function sendWithRetry(
+    path: string, text: string, fileId?: string,
+  ): Promise<StoicMessage> {
+    const clientId =
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = await request<{ message: StoicMessage }>(
+          path,
+          { method: "POST", body: JSON.stringify({ text, fileId, clientId }) },
+          true,
+        );
+        return result.message;
+      } catch (err) {
+        lastError = err;
+        const status = (err as StoicApiError)?.status;
+        // Erro do servidor (403/400...) nao adianta repetir; rede
+        // caida (sem status) e 5xx repetem uma vez, sem duplicar.
+        if (status && status < 500) throw err;
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+        }
+      }
+    }
+    throw lastError;
   }
 
   const client = {
@@ -252,6 +288,7 @@ export function createStoicClient(input: StoicConfigInput) {
 
     async updateProfile(input: {
       displayName?: string | null;
+      status?: string | null;
       avatarBase64?: string | null;
       avatarMime?: string | null;
     }): Promise<StoicProfile> {
@@ -386,9 +423,9 @@ export function createStoicClient(input: StoicConfigInput) {
       );
     },
 
-    // ----- Mensagens (so amigos aceitos; regras no servidor) -----
+    // ----- Mensagens (amigo/grupo/anexo; regras no servidor) -----
 
-    /** Conversas: amigos aceitos + ultima mensagem + nao lidas. */
+    /** Conversas + grupos, com ultima mensagem e nao lidas. */
     async listConversations(): Promise<StoicConversation[]> {
       const result = await request<{ conversations: StoicConversation[] }>(
         "/messages/conversations",
@@ -398,9 +435,15 @@ export function createStoicClient(input: StoicConfigInput) {
       return result.conversations;
     },
 
-    /** Historico com um amigo (ate 100, da mais antiga p/ a mais nova).
-     *  Abrir marca as recebidas como lidas no servidor. `before` = id
-     *  da mensagem mais antiga exibida, para paginar o historico. */
+    async listChatGroups(): Promise<StoicChatGroup[]> {
+      const result = await request<{ groups?: StoicChatGroup[] }>(
+        "/messages/conversations",
+        {},
+        true,
+      );
+      return result.groups ?? [];
+    },
+
     async listMessages(
       username: string,
       before?: number,
@@ -413,14 +456,146 @@ export function createStoicClient(input: StoicConfigInput) {
       );
     },
 
-    /** Envia mensagem (max 2000 caracteres, so amigo aceito). */
-    async sendMessage(username: string, text: string): Promise<StoicMessage> {
-      const result = await request<{ message: StoicMessage }>(
-        `/messages/with/${encodeURIComponent(username)}`,
-        { method: "POST", body: JSON.stringify({ text }) },
+    async listGroupMessages(
+      groupId: number,
+      before?: number,
+    ): Promise<{ group: StoicChatGroup; messages: StoicMessage[] }> {
+      const query = before ? `?before=${before}` : "";
+      return request(`/messages/groups/${groupId}${query}`, {}, true);
+    },
+
+    async createChatGroup(
+      name: string,
+      usernames: string[],
+    ): Promise<StoicChatGroup> {
+      const result = await request<{ group: StoicChatGroup }>(
+        "/messages/groups",
+        { method: "POST", body: JSON.stringify({ name, usernames }) },
         true,
       );
-      return result.message;
+      return result.group;
+    },
+
+    /** Envia com idempotencia + 1 retry automatico em falha de rede/
+     *  5xx: a primeira tentativa de uma conversa recem-aberta as
+     *  vezes caia (tunel frio) e so a segunda ia. Com clientId o
+     *  servidor nao duplica se a primeira tiver chegado. */
+    async sendMessage(
+      username: string,
+      text: string,
+      fileId?: string,
+    ): Promise<StoicMessage> {
+      return sendWithRetry(
+        `/messages/with/${encodeURIComponent(username)}`, text, fileId);
+    },
+
+    async sendGroupMessage(
+      groupId: number,
+      text: string,
+      fileId?: string,
+    ): Promise<StoicMessage> {
+      return sendWithRetry(`/messages/groups/${groupId}`, text, fileId);
+    },
+
+    /** Sobe um arquivo para a galeria (raiz) e devolve o registro,
+     *  para anexar na conversa/grupo ou compartilhar. Web grande vai
+     *  em pedacos (chunked); nativo vai multipart do uri. */
+    async uploadFile(input: {
+      name: string;
+      mimeType?: string | null;
+      size?: number;
+      blob?: Blob;
+      uri?: string;
+    }): Promise<{ id: string; name: string; size: number }> {
+      const token = await AsyncStorage.getItem(keys.token);
+      if (!token) throw new Error("Sessao expirada. Entre de novo.");
+      const headers = { Authorization: `Bearer ${token}` };
+      if (input.blob && input.blob.size > 16 * 1024 * 1024) {
+        const init = await fetch(`${config.apiUrl}/files/chunked/init`, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: input.name, size: input.blob.size,
+            mimeType: input.mimeType || input.blob.type || "application/octet-stream",
+            folder: "",
+          }),
+        });
+        if (!init.ok) throw new Error(`Falha no envio (${init.status}).`);
+        const { uploadId } = (await init.json()) as { uploadId: string };
+        const chunk = 8 * 1024 * 1024;
+        for (let offset = 0; offset < input.blob.size; offset += chunk) {
+          const part = await fetch(
+            `${config.apiUrl}/files/chunked/${uploadId}?offset=${offset}`,
+            {
+              method: "PUT",
+              headers: { ...headers, "Content-Type": "application/octet-stream" },
+              body: input.blob.slice(offset, offset + chunk),
+            },
+          );
+          if (!part.ok) throw new Error(`Falha no envio (${part.status}).`);
+        }
+        const done = await fetch(
+          `${config.apiUrl}/files/chunked/${uploadId}/complete`,
+          { method: "POST", headers },
+        );
+        if (!done.ok) throw new Error(`Falha no envio (${done.status}).`);
+        return done.json();
+      }
+      const form = new FormData();
+      if (input.blob) {
+        form.append("file", input.blob, input.name);
+      } else if (input.uri) {
+        form.append("file", {
+          uri: input.uri, name: input.name,
+          type: input.mimeType || "application/octet-stream",
+        } as unknown as Blob);
+      } else {
+        throw new Error("Nenhum arquivo escolhido.");
+      }
+      const response = await fetch(`${config.apiUrl}/files`, {
+        method: "POST", headers, body: form,
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        id: string; name: string; size: number; error?: string;
+      };
+      if (!response.ok) throw new Error(data.error || `Falha no envio (${response.status}).`);
+      return data;
+    },
+
+    /** Baixa o anexo de uma mensagem (participante da conversa). */
+    async downloadMessageFile(messageId: number): Promise<Blob> {
+      const token = await AsyncStorage.getItem(keys.token);
+      const response = await fetch(
+        `${config.apiUrl}/messages/file/${messageId}`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+      );
+      if (!response.ok) throw new Error(`Falha ao baixar (${response.status}).`);
+      return response.blob();
+    },
+
+    // ----- Compartilhar arquivo com amigo (aceite -> galeria dele) -----
+
+    async shareFileWithFriend(fileId: string, username: string): Promise<StoicFileShare> {
+      const result = await request<{ share: StoicFileShare }>(
+        `/files/${encodeURIComponent(fileId)}/share`,
+        { method: "POST", body: JSON.stringify({ username }) },
+        true,
+      );
+      return result.share;
+    },
+
+    async listFileShares(): Promise<{
+      received: StoicFileShare[]; sent: StoicFileShare[];
+    }> {
+      return request("/file-shares", {}, true);
+    },
+
+    async acceptFileShare(id: number): Promise<void> {
+      await request(`/file-shares/${id}/accept`, { method: "POST" }, true);
+    },
+
+    async rejectFileShare(id: number): Promise<void> {
+      await request(`/file-shares/${id}/reject`, { method: "POST" }, true);
     },
 
     async searchUsers(q: string): Promise<UserSearchResult[]> {

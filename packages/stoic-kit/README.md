@@ -419,3 +419,12 @@ próprio, o TypeScript dele é compilado pelo app.
 - Migrar as telas do app STOIC (login/amigos/perfil/feedback) para os
   componentes do kit, quando o visual de tela cheia for redesenhado.
 - Admin do feedback continua só no app STOIC (não faz parte do kit).
+
+## Janela STOIC (molde HIDRATE.SE)
+
+`<StoicWindow visible onClose language onSyncNow description statusText />`
+abre a janela de tela cheia com abas Conta / Amigos / Chat / Perfil /
+Feedback, badge de nao lidas no Chat e descricao/status abaixo do
+container. E o padrao nos aplicativos: entrada unica "STOIC" no menu,
+nada de popup/cascata para a conta. `accountExtra` leva conteudo do
+app para a aba Conta (ex.: backup manual).

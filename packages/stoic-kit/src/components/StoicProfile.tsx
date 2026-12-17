@@ -45,6 +45,7 @@ export function StoicProfile() {
   // load() atualiza quando o servidor responder.
   const [profile, setProfile] = useState<StoicProfileData | null>(cachedProfile);
   const [displayName, setDisplayName] = useState(cachedProfile?.displayName ?? "");
+  const [status, setStatus] = useState(cachedProfile?.status ?? "");
   const [avatarUri, setAvatarUri] = useState<string | null>(cachedAvatarUri);
   const [avatarHeaders, setAvatarHeaders] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(!accountCache);
@@ -59,6 +60,7 @@ export function StoicProfile() {
       const result = await client.getProfile();
       setProfile(result);
       setDisplayName(result.displayName ?? "");
+      setStatus(result.status ?? "");
       if (result.hasAvatar) {
         const headers = await client.authHeaders();
         if (Platform.OS === "web") {
@@ -86,6 +88,7 @@ export function StoicProfile() {
     try {
       const updated = await client.updateProfile({
         displayName: displayName.trim() || null,
+        status: status.trim() || null,
       });
       setProfile(updated);
       void refreshProfile();
@@ -158,8 +161,16 @@ export function StoicProfile() {
         maxLength={60}
         editable={!saving}
       />
+      <StoicTextField
+        label="Status"
+        value={status}
+        onChangeText={setStatus}
+        placeholder="Ex.: disponivel, ocupado, estudando..."
+        maxLength={100}
+        editable={!saving}
+      />
       <StoicButton
-        title={saving ? "Salvando..." : "Salvar nome"}
+        title={saving ? "Salvando..." : "Salvar nome e status"}
         loading={saving}
         disabled={saving}
         onPress={handleSaveName}

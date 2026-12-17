@@ -1,62 +1,65 @@
-// STOIC Chat no Cash Commit (#2): item Chat no submenu STOIC
-// abrindo como filho da cascata, badge de nao lidas no item Chat,
-// no rotulo STOIC e no botao menu, altura util no filho logado e
-// teclado so no filho (menu pai e fundo parados).
+// STOIC no Cash Commit (#4): entrada unica STOIC no menu abrindo
+// a janela de tela cheia do kit (StoicWindow, molde HIDRATE.SE)
+// com abas Conta/Amigos/Chat/Perfil/Feedback -- sem filho em
+// cascata. Badge de nao lidas no botao menu, no item STOIC e na
+// aba Chat; descricao/status abaixo do container e sync.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   mergeStoicMessages,
   totalStoicUnread,
 } from "../packages/stoic-kit/src/chatLogic.ts";
 
-const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const read = (path) =>
+  readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("kit sincronizado expoe StoicChat e useStoicChatUnread", () => {
+test("kit sincronizado expoe StoicWindow com as 5 abas e badge", () => {
   const index = read("../packages/stoic-kit/src/index.ts");
-  assert.match(index, /StoicChat/);
-  assert.match(index, /useStoicChatUnread/);
-  const chat = read("../packages/stoic-kit/src/components/StoicChat.tsx");
-  assert.match(chat, /signedOutContent/);
-  assert.match(chat, /onUnreadChange/);
-});
-
-test("submenu STOIC tem Chat entre Amigos e Perfil, com badge", () => {
-  const screen = read("../src/app/index.tsx");
+  assert.match(index, /StoicWindow/);
+  const win = read("../packages/stoic-kit/src/components/StoicWindow.tsx");
   const order = ['"conta"', '"amigos"', '"chat"', '"perfil"', '"feedback"'].map(
-    (id) => screen.indexOf(`{ id: ${id}`),
+    (id) => win.indexOf(id),
   );
   assert.ok(order.every((pos) => pos >= 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  // Badge no botao menu, no rotulo STOIC e no item Chat.
-  assert.equal((screen.match(/<UnreadBadge count=\{chatUnread\} \/>/g) || []).length, 3);
-  assert.match(screen, /section\.id === "chat"/);
-  // Filho da cascata continua medindo o topo do item (sem pageY).
-  assert.match(screen, /measureAnchorTop\(sectionButtonRefs/);
-  assert.doesNotMatch(screen, /pageY/);
+  assert.match(win, /<Modal/);
+  assert.match(win, /useStoicChatUnread/);
+  assert.match(win, /description/);
+  assert.match(win, /statusText/);
+  assert.match(win, /KeyboardAvoidingView/);
 });
 
-test("filho do Chat: altura cheia logado, conta deslogado, idioma do app", () => {
+test("menu tem entrada unica STOIC com badge, sem cascata", () => {
   const screen = read("../src/app/index.tsx");
-  assert.match(screen, /<StoicChat/);
+  // Badge no botao menu e no item STOIC.
+  assert.equal((screen.match(/<UnreadBadge count=\{chatUnread\} \/>/g) || []).length, 2);
+  assert.match(screen, /onPress=\{openStoic\}/);
+  assert.doesNotMatch(screen, /cascade|StoicAccount|<StoicChat|stoicSections/);
+  assert.doesNotMatch(screen, /pageY/);
+  // Libs da cascata removidas.
+  for (const rel of ["../src/lib/popupCascade.ts", "../src/lib/useKeyboardArea.ts"]) {
+    assert.equal(existsSync(new URL(rel, import.meta.url)), false, rel);
+  }
+});
+
+test("tela abre StoicWindow com sync, descricao, status e idioma", () => {
+  const screen = read("../src/app/index.tsx");
+  assert.match(screen, /<StoicWindow/);
+  assert.match(screen, /visible=\{stoicOpen\}/);
   assert.match(screen, /language=\{language\}/);
-  assert.match(screen, /signedOutContent=/);
+  assert.match(screen, /onSyncNow=\{handleSyncNow\}/);
+  assert.match(screen, /description=\{t\.stoicDescription\}/);
+  assert.match(screen, /statusText=\{syncLabel\}/);
   assert.match(screen, /onUnreadChange=\{setChatUnread\}/);
-  assert.match(screen, /const chatFillHeight = isChat && signedIn/);
-  assert.match(screen, /height: childLayout\.maxHeight/);
-  // Um Modal para a cascata inteira (+ o do commit): nada empilhado.
+  assert.match(screen, /useStoicChatUnread\(\)/);
+  assert.match(screen, /setChatUnread\(polledChatUnread\)/);
+  // Modals da tela: commit + menu; o da janela mora no kit.
   assert.equal((screen.match(/<Modal/g) || []).length, 2);
   const i18n = read("../src/lib/i18n.tsx");
   assert.match(i18n, /chatUnread: "\{count\} mensagens não lidas"/);
   assert.match(i18n, /chatUnread: "\{count\} unread messages"/);
-});
-
-test("teclado so no filho da cascata; badge conta por polling + chat aberto", () => {
-  const screen = read("../src/app/index.tsx");
-  assert.match(screen, /useKeyboardArea\(isStoicSection\)/);
-  assert.match(screen, /modal === "chat"/);
-  assert.match(screen, /useStoicChatUnread\(\)/);
-  assert.match(screen, /setChatUnread\(polledChatUnread\)/);
+  assert.match(i18n, /stoicDescription:/);
 });
 
 test("total de nao lidas soma as conversas (badge)", () => {

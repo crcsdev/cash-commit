@@ -90,3 +90,65 @@ export async function pickImageFile(): Promise<{
   const bytes = new Uint8Array(await file.arrayBuffer());
   return { bytes, mimeType: file.type || "image/jpeg" };
 }
+
+/** Seletor de qualquer arquivo (anexo do chat): web devolve o Blob
+ *  sem ler; nativo devolve uri/nome/tamanho do arquivo escolhido. */
+export async function pickAnyFile(): Promise<{
+  name: string;
+  size: number;
+  mimeType: string | null;
+  blob?: Blob;
+  uri?: string;
+} | null> {
+  if (Platform.OS === "web") {
+    const file = (await pickFileOnWeb("*/*")) as unknown as
+      (Blob & { name: string; type: string }) | null;
+    if (!file) return null;
+    return {
+      name: file.name, size: file.size,
+      mimeType: file.type || null, blob: file,
+    };
+  }
+  const picked = await File.pickFileAsync({ mimeTypes: "*/*" });
+  if (picked.canceled) return null;
+  const file = picked.result as unknown as {
+    uri: string; name?: string; size?: number; type?: string;
+  };
+  return {
+    name: file.name || "arquivo",
+    size: file.size ?? 0,
+    mimeType: file.type || null,
+    uri: file.uri,
+  };
+}
+
+/** Guarda um arquivo baixado (ex.: anexo do chat). Web: download do
+ *  navegador. Nativo: grava no cache e abre a folha de
+ *  compartilhar/salvar do sistema. false = compartilhar indisponivel. */
+export async function saveDownloadedFile(
+  blob: Blob,
+  fileName: string,
+  mimeType?: string | null,
+): Promise<boolean> {
+  const safeName = fileName.replace(/[\\/]/g, "_") || "arquivo";
+  if (Platform.OS === "web") {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = safeName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    return true;
+  }
+  if (!(await Sharing.isAvailableAsync())) return false;
+  const file = new File(Paths.cache, safeName);
+  file.create({ overwrite: true });
+  await file.write(new Uint8Array(await blob.arrayBuffer()));
+  await Sharing.shareAsync(file.uri, {
+    mimeType: mimeType || blob.type || undefined,
+    dialogTitle: safeName,
+  });
+  return true;
+}

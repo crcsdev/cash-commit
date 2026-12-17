@@ -15,7 +15,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { isValidUsername } from "../client";
+import { isValidUsername, sanitizeUsername } from "../client";
 import { pickKeyFile, saveKeyFile } from "../keyFile";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
@@ -248,12 +248,13 @@ export function StoicAccount({
               <StoicTextField
                 label="Nome de usuario (conta nova)"
                 value={newUsername}
-                onChangeText={setNewUsername}
+                onChangeText={(v) => setNewUsername(sanitizeUsername(v))}
                 placeholder="ex.: caio"
                 autoCapitalize="none"
                 autoCorrect={false}
                 editable={!busy}
               />
+              <Text style={text}>3 a 30 caracteres: letras, numeros ou _. Sem espacos.</Text>
               <StoicButton
                 title={busy ? "Criando..." : "Criar conta com chave"}
                 loading={busy}

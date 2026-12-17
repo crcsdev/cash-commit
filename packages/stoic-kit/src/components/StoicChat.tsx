@@ -38,7 +38,8 @@ import {
 } from "../chatLogic";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
-import type { StoicConversation, StoicMessage } from "../types";
+import type { StoicChatGroup, StoicConversation, StoicMessage } from "../types";
+import { pickAnyFile, saveDownloadedFile } from "../keyFile";
 import { StoicCrown } from "./StoicCrown";
 import { StoicAvatar } from "./StoicFriends";
 import { StoicButton } from "./StoicButton";
@@ -82,6 +83,18 @@ const strings = {
     loadingOlder: "carregando mensagens antigas...",
     unreadLabel: (n: number) => `${n} não lidas`,
     conversationLabel: (name: string) => `Conversa com ${name}`,
+    newGroup: "[ + novo grupo ]",
+    groupName: "Nome do grupo",
+    createGroup: "Criar grupo",
+    pickFriends: "Escolha os amigos do grupo:",
+    cancel: "cancelar",
+    attach: "[ anexar ]",
+    attaching: "enviando arquivo...",
+    members: (n: number) => `${n} participantes`,
+    download: "baixar",
+    enablePush: "[ ativar notificações ]",
+    pushOn: "Notificações ativadas neste aparelho.",
+    pushError: "Não consegui ativar as notificações.",
   },
   en: {
     signIn: "Sign in with your STOIC key to chat.",
@@ -98,6 +111,18 @@ const strings = {
     loadingOlder: "loading older messages...",
     unreadLabel: (n: number) => `${n} unread`,
     conversationLabel: (name: string) => `Chat with ${name}`,
+    newGroup: "[ + new group ]",
+    groupName: "Group name",
+    createGroup: "Create group",
+    pickFriends: "Pick the group friends:",
+    cancel: "cancel",
+    attach: "[ attach ]",
+    attaching: "sending file...",
+    members: (n: number) => `${n} members`,
+    download: "download",
+    enablePush: "[ enable notifications ]",
+    pushOn: "Notifications enabled on this device.",
+    pushError: "Could not enable notifications.",
   },
 } as const;
 
@@ -115,8 +140,14 @@ export function useStoicChatUnread(pollIntervalMs = 5000): number {
     let alive = true;
     const load = async () => {
       try {
-        const conversations = await client.listConversations();
-        if (alive) setTotal(totalStoicUnread(conversations));
+        const [conversations, groups] = await Promise.all([
+          client.listConversations(),
+          client.listChatGroups().catch(() => []),
+        ]);
+        if (alive) {
+          setTotal(totalStoicUnread(conversations) +
+            groups.reduce((sum, g) => sum + Math.max(0, g.unread || 0), 0));
+        }
       } catch {
         // Offline: mantem o ultimo total conhecido.
       }
@@ -200,7 +231,14 @@ export function StoicChat({
   const webKeyboardInset = useWebKeyboardInset();
 
   const [conversations, setConversations] = useState<StoicConversation[]>([]);
+  const [groups, setGroups] = useState<StoicChatGroup[]>([]);
   const [open, setOpen] = useState<StoicConversation | null>(null);
+  const [openGroup, setOpenGroup] = useState<StoicChatGroup | null>(null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupPicks, setGroupPicks] = useState<string[]>([]);
+  const [attaching, setAttaching] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
   const [messages, setMessages] = useState<StoicMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
@@ -213,6 +251,8 @@ export function StoicChat({
   const listRef = useRef<FlatList<StoicMessage>>(null);
   const openRef = useRef<StoicConversation | null>(null);
   openRef.current = open;
+  const openGroupRef = useRef<StoicChatGroup | null>(null);
+  openGroupRef.current = openGroup;
   const messagesRef = useRef<StoicMessage[]>([]);
   messagesRef.current = messages;
   const nearBottomRef = useRef(true);
@@ -229,9 +269,10 @@ export function StoicChat({
     [colors.text, fontFamily],
   );
 
-  const applyConversations = useCallback((next: StoicConversation[]) => {
+  const applyConversations = useCallback((next: StoicConversation[], nextGroups: StoicChatGroup[] = []) => {
     setConversations(next);
-    const total = totalStoicUnread(next);
+    const total = totalStoicUnread(next) +
+      nextGroups.reduce((sum, g) => sum + Math.max(0, g.unread || 0), 0);
     if (lastUnreadRef.current !== total) {
       lastUnreadRef.current = total;
       onUnreadChangeRef.current?.(total);
@@ -240,8 +281,12 @@ export function StoicChat({
 
   const loadConversations = useCallback(async () => {
     try {
-      const next = await client.listConversations();
-      applyConversations(next);
+      const [next, nextGroups] = await Promise.all([
+        client.listConversations(),
+        client.listChatGroups().catch(() => [] as StoicChatGroup[]),
+      ]);
+      setGroups(nextGroups);
+      applyConversations(next, nextGroups);
       setError("");
     } catch {
       // Com lista ja na tela (polling offline), nao apaga nem grita.
@@ -306,17 +351,155 @@ export function StoicChat({
   const closeConversation = useCallback(() => {
     setOpen(null);
     openRef.current = null;
+    setOpenGroup(null);
+    openGroupRef.current = null;
     setMessages([]);
     setError("");
     onConversationChangeRef.current?.(null);
     void loadConversations();
   }, [loadConversations]);
 
+  const loadGroupMessages = useCallback(
+    async (groupId: number, mode: "open" | "poll") => {
+      if (mode === "open") setLoadingMessages(true);
+      try {
+        const { group, messages: page } = await client.listGroupMessages(groupId);
+        if (openGroupRef.current?.id !== groupId) return;
+        setMessages((current) =>
+          mode === "open" ? page : mergeStoicMessages(current, page));
+        if (mode === "open") {
+          setHasMore(hasMoreStoicHistory(page.length));
+          scrollToEndRef.current = true;
+          nearBottomRef.current = true;
+        }
+        setOpenGroup((current) =>
+          current && current.id === groupId
+            ? { ...current, ...group, unread: 0 } : current);
+        setError("");
+      } catch {
+        if (openGroupRef.current?.id === groupId && mode === "open") {
+          setError(t.error);
+        }
+      } finally {
+        if (mode === "open") setLoadingMessages(false);
+      }
+    },
+    [client, t.error],
+  );
+
+  const openGroupConversation = useCallback(
+    (group: StoicChatGroup) => {
+      setOpenGroup(group);
+      openGroupRef.current = group;
+      setOpen(null);
+      openRef.current = null;
+      setMessages([]);
+      setDraft("");
+      setError("");
+      setHasMore(false);
+      void loadGroupMessages(group.id, "open").then(() => {
+        void loadConversations();
+      });
+    },
+    [loadGroupMessages, loadConversations],
+  );
+
+  async function createGroup() {
+    if (!groupName.trim() || !groupPicks.length || sending) return;
+    setSending(true); setError("");
+    try {
+      const group = await client.createChatGroup(groupName.trim(), groupPicks);
+      setCreatingGroup(false);
+      setGroupName("");
+      setGroupPicks([]);
+      await loadConversations();
+      openGroupConversation(group);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.sendError);
+    } finally { setSending(false); }
+  }
+
+  async function attachFile() {
+    const group = openGroupRef.current;
+    const direct = openRef.current;
+    if ((!group && !direct) || attaching) return;
+    setAttaching(true); setError("");
+    try {
+      const picked = await pickAnyFile();
+      if (!picked) return;
+      const uploaded = await client.uploadFile(picked);
+      const message = group
+        ? await client.sendGroupMessage(group.id, draft.trim(), uploaded.id)
+        : await client.sendMessage(direct!.username, draft.trim(), uploaded.id);
+      setDraft("");
+      setMessages((existing) => mergeStoicMessages(existing, [message]));
+      scrollToEndRef.current = true;
+      nearBottomRef.current = true;
+      void loadConversations();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.sendError);
+    } finally { setAttaching(false); }
+  }
+
+  async function downloadAttachment(message: StoicMessage) {
+    if (!message.file) return;
+    try {
+      const blob = await client.downloadMessageFile(message.id);
+      const saved = await saveDownloadedFile(
+        blob, message.file.name, message.file.mimeType);
+      if (!saved) setError(t.error);
+    } catch {
+      setError(t.error);
+    }
+  }
+
+  // Push web/PWA: assina o navegador e registra na conta (app do
+  // hospedeiro). Nativo sem expo-notifications: botao nem aparece.
+  async function enablePush() {
+    setPushMessage("");
+    try {
+      const nav = navigator as Navigator & {
+        serviceWorker?: ServiceWorkerContainer;
+      };
+      if (!nav.serviceWorker || !("PushManager" in window) ||
+          !("Notification" in window)) {
+        setPushMessage(t.pushError);
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") { setPushMessage(t.pushError); return; }
+      const keyResult = await client.request<{ publicKey: string }>(
+        "/push/vapid-public-key");
+      const registration = await nav.serviceWorker.ready;
+      const padding = "=".repeat((4 - (keyResult.publicKey.length % 4)) % 4);
+      const raw = atob((keyResult.publicKey + padding)
+        .replace(/-/g, "+").replace(/_/g, "/"));
+      const applicationServerKey = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: applicationServerKey.buffer as ArrayBuffer,
+      });
+      await client.request("/push/subscriptions", {
+        method: "POST",
+        body: JSON.stringify({
+          app: client.config.appId === "stoic-chat" ? "stoic-chat" : "stoic",
+          subscription: subscription.toJSON(),
+        }),
+      }, true);
+      setPushMessage(t.pushOn);
+    } catch {
+      setPushMessage(t.pushError);
+    }
+  }
+
   // Carrega ao logar e faz polling (conversas + conversa aberta),
   // igual ao app stoic-chat. Deslogar limpa tudo.
   useEffect(() => {
     if (!signedIn) {
       setConversations([]);
+      setGroups([]);
+      setOpenGroup(null);
+      openGroupRef.current = null;
       setOpen(null);
       openRef.current = null;
       setMessages([]);
@@ -334,9 +517,11 @@ export function StoicChat({
       void loadConversations();
       const current = openRef.current;
       if (current) void loadMessages(current.username, "poll");
+      const currentGroup = openGroupRef.current;
+      if (currentGroup) void loadGroupMessages(currentGroup.id, "poll");
     }, pollIntervalMs);
     return () => clearInterval(id);
-  }, [signedIn, username, pollIntervalMs, loadConversations, loadMessages]);
+  }, [signedIn, username, pollIntervalMs, loadConversations, loadMessages, loadGroupMessages]);
 
   // initialUsername: abre direto naquela conversa, uma vez so.
   useEffect(() => {
@@ -365,15 +550,17 @@ export function StoicChat({
 
   const loadOlder = useCallback(async () => {
     const current = openRef.current;
+    const currentGroup = openGroupRef.current;
     const before = oldestStoicMessageId(messagesRef.current);
-    if (!current || before === null || loadingOlder || !hasMore) return;
+    if ((!current && !currentGroup) || before === null || loadingOlder || !hasMore) return;
     setLoadingOlder(true);
     try {
-      const { messages: page } = await client.listMessages(
-        current.username,
-        before,
-      );
-      if (openRef.current?.username !== current.username) return;
+      const { messages: page } = currentGroup
+        ? await client.listGroupMessages(currentGroup.id, before)
+        : await client.listMessages(current!.username, before);
+      if (currentGroup
+        ? openGroupRef.current?.id !== currentGroup.id
+        : openRef.current?.username !== current!.username) return;
       setMessages((existing) => mergeStoicMessages(existing, page));
       setHasMore(hasMoreStoicHistory(page.length));
     } catch {
@@ -385,14 +572,19 @@ export function StoicChat({
 
   async function send() {
     const current = openRef.current;
+    const currentGroup = openGroupRef.current;
     const textToSend = draft.trim();
-    if (!current || !textToSend || sending) return;
+    if ((!current && !currentGroup) || !textToSend || sending) return;
     setSending(true);
     setDraft("");
     setError("");
     try {
-      const message = await client.sendMessage(current.username, textToSend);
-      if (openRef.current?.username === current.username) {
+      const message = currentGroup
+        ? await client.sendGroupMessage(currentGroup.id, textToSend)
+        : await client.sendMessage(current!.username, textToSend);
+      if (currentGroup
+        ? openGroupRef.current?.id === currentGroup.id
+        : openRef.current?.username === current!.username) {
         setMessages((existing) => mergeStoicMessages(existing, [message]));
         scrollToEndRef.current = true;
         nearBottomRef.current = true;
@@ -430,8 +622,9 @@ export function StoicChat({
     );
   }
 
-  if (open) {
-    const openName = open.displayName ?? open.username;
+  if (open || openGroup) {
+    const openName = openGroup ? openGroup.name
+      : (open!.displayName ?? open!.username);
     return (
       <KeyboardAvoidingView
         style={[styles.container, { backgroundColor: colors.background }, style]}
@@ -456,13 +649,22 @@ export function StoicChat({
             <Text style={[text, { fontSize: typography.body }]}>
               {"< " + t.back + "  "}
               <Text style={{ fontWeight: "bold" }}>{openName}</Text>
-              {open.displayName ? (
+              {open?.displayName ? (
                 <Text style={{ color: colors.textSecondary }}>
                   {"  @" + open.username}
                 </Text>
               ) : null}
+              {openGroup ? (
+                <Text style={{ color: colors.textSecondary }}>
+                  {"  " + t.members(openGroup.members.length)}
+                </Text>
+              ) : open?.status ? (
+                <Text style={{ color: colors.textSecondary }}>
+                  {"  " + open.status}
+                </Text>
+              ) : null}
             </Text>
-            {open.isAdmin ? <StoicCrown /> : null}
+            {open?.isAdmin ? <StoicCrown /> : null}
             </View>
           </Pressable>
 
@@ -539,6 +741,15 @@ export function StoicChat({
                     },
                   ]}
                 >
+                  {openGroup && !item.mine ? (
+                    <Text style={{
+                      color: colors.textSecondary, fontFamily,
+                      fontSize: typography.caption, fontWeight: "bold",
+                    }}>
+                      {item.senderDisplayName ?? item.senderUsername ?? ""}
+                    </Text>
+                  ) : null}
+                  {item.text ? (
                   <Text
                     style={{
                       color: item.mine ? colors.onPrimary : colors.text,
@@ -548,6 +759,23 @@ export function StoicChat({
                   >
                     {item.text}
                   </Text>
+                  ) : null}
+                  {item.file ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t.download} ${item.file.name}`}
+                      onPress={() => void downloadAttachment(item)}
+                      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                    >
+                      <Text style={{
+                        color: item.mine ? colors.onPrimary : colors.text,
+                        fontFamily, fontSize: typography.body,
+                        textDecorationLine: "underline",
+                      }}>
+                        {`📎 ${item.file.name} [${t.download}]`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                   <Text
                     style={{
                       color: item.mine ? colors.onPrimary : colors.textSecondary,
@@ -583,6 +811,13 @@ export function StoicChat({
               { gap: spacing.sm, padding: spacing.sm },
             ]}
           >
+            <StoicButton
+              title={attaching ? t.attaching : t.attach}
+              variant="secondary"
+              loading={attaching}
+              disabled={attaching}
+              onPress={() => void attachFile()}
+            />
             <TextInput
               value={draft}
               onChangeText={setDraft}
@@ -632,6 +867,114 @@ export function StoicChat({
           style={styles.container}
           contentContainerStyle={{ paddingVertical: spacing.sm }}
           keyboardShouldPersistTaps="handled"
+          ListHeaderComponent={
+            <View style={{ padding: spacing.sm, gap: spacing.sm }}>
+              {Platform.OS === "web" ? (
+                <StoicButton title={t.enablePush} variant="secondary"
+                  onPress={() => void enablePush()} />
+              ) : null}
+              {pushMessage ? <Text style={text}>{pushMessage}</Text> : null}
+              <StoicButton
+                title={creatingGroup ? `[ ${t.cancel} ]` : t.newGroup}
+                variant="secondary"
+                onPress={() => setCreatingGroup((v) => !v)}
+              />
+              {creatingGroup ? (
+                <View style={{ gap: spacing.sm }}>
+                  <TextInput
+                    value={groupName}
+                    onChangeText={setGroupName}
+                    placeholder={t.groupName}
+                    placeholderTextColor={colors.textSecondary}
+                    accessibilityLabel={t.groupName}
+                    maxLength={60}
+                    style={[styles.input, {
+                      borderColor: colors.border, borderRadius: radius.lg,
+                      color: colors.text, backgroundColor: colors.surface,
+                      fontFamily, paddingHorizontal: spacing.md,
+                    }]}
+                  />
+                  <Text style={text}>{t.pickFriends}</Text>
+                  {conversations.map((friend) => {
+                    const picked = groupPicks.includes(friend.username);
+                    return (
+                      <Pressable
+                        key={friend.username}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: picked }}
+                        onPress={() => setGroupPicks((current) =>
+                          picked
+                            ? current.filter((u) => u !== friend.username)
+                            : [...current, friend.username])}
+                        style={({ pressed }) => ({
+                          opacity: pressed ? 0.6 : 1,
+                          borderWidth: 1, borderColor: colors.border,
+                          borderRadius: radius.md, padding: spacing.sm,
+                        })}
+                      >
+                        <Text style={text}>
+                          {`${picked ? "[x]" : "[ ]"} ${friend.displayName ?? friend.username} @${friend.username}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  <StoicButton
+                    title={t.createGroup}
+                    loading={sending}
+                    disabled={sending || !groupName.trim() || !groupPicks.length}
+                    onPress={() => void createGroup()}
+                  />
+                </View>
+              ) : null}
+              {error && conversations.length ? (
+                <Text style={{ color: colors.danger, fontFamily }}>{error}</Text>
+              ) : null}
+              {groups.map((group) => (
+                <Pressable
+                  key={`group-${group.id}`}
+                  onPress={() => openGroupConversation(group)}
+                  accessibilityRole="button"
+                  accessibilityLabel={group.name}
+                  style={({ pressed }) => [
+                    styles.row,
+                    {
+                      borderColor: colors.border,
+                      backgroundColor: colors.surface,
+                      borderRadius: radius.md,
+                      padding: spacing.sm + 6,
+                      gap: spacing.sm + 4,
+                      opacity: pressed ? 0.6 : 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.rowText}>
+                    <Text style={[text, { fontWeight: "bold" }]} numberOfLines={1}>
+                      {`👥 ${group.name}`}
+                    </Text>
+                    <Text
+                      style={{ color: colors.textSecondary, fontFamily }}
+                      numberOfLines={1}
+                    >
+                      {group.lastMessage
+                        ? (group.lastMessage.mine ? t.you : "") +
+                          (group.lastMessage.text ||
+                            `📎 ${group.lastMessage.file?.name ?? ""}`)
+                        : t.members(group.members.length)}
+                    </Text>
+                  </View>
+                  {group.unread > 0 ? (
+                    <View style={[styles.badge, {
+                      backgroundColor: colors.primary, borderRadius: radius.pill,
+                    }]}>
+                      <Text style={{ color: colors.onPrimary, fontFamily, fontWeight: "bold" }}>
+                        {group.unread > 99 ? "99+" : group.unread}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              ))}
+            </View>
+          }
           ListEmptyComponent={
             <View style={{ padding: spacing.md, gap: spacing.md }}>
               <Text style={text}>{error || t.empty}</Text>

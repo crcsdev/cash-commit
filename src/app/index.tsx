@@ -18,7 +18,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
@@ -26,22 +25,14 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  StoicAccount,
-  StoicChat,
+  StoicWindow,
   useStoic,
   useStoicChatUnread,
   useStoicData,
   useStoicTheme,
-  type StoicSection,
   type ThemeColors,
 } from "stoic-kit";
 import { useI18n, type LanguagePreference } from "../lib/i18n";
-import {
-  cascadeChildLayout,
-  measureAnchorTop,
-  type MeasurableNode,
-} from "../lib/popupCascade";
-import { useKeyboardArea } from "../lib/useKeyboardArea";
 import { loadCashData, loadTransactions, saveTransactions } from "../lib/storage";
 import {
   CATEGORIES,
@@ -61,10 +52,7 @@ import {
   type TransactionType,
 } from "../lib/transactions";
 
-// Secoes do container do kit mais o Chat entre amigos (#2), que nao
-// e aba do StoicAccount: e o componente StoicChat do kit.
-type MenuSection = StoicSection | "chat";
-type OpenModal = "commit" | "menu" | MenuSection | null;
+type OpenModal = "commit" | "menu" | null;
 
 // Feedback de clique padrao da casa: hover simples com mouse e
 // destaque momentaneo no toque/teclado, sem nada ficar marcado
@@ -130,30 +118,14 @@ export default function Index() {
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
   const [modal, setModal] = useState<OpenModal>(null);
-  // Cascata (piloto HIDRATE.SE): a secao do STOIC abre como filho do
-  // menu, que continua aberto atras. anchorTop = topo medido do
-  // botao que abriu (coords da janela); o filho alinha o topo nele.
-  const [cascadeAnchorTop, setCascadeAnchorTop] = useState<number | null>(
-    null,
-  );
-  const sectionButtonRefs = useRef<Record<string, MeasurableNode>>({});
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const isStoicSection =
-    modal === "conta" ||
-    modal === "amigos" ||
-    modal === "chat" ||
-    modal === "perfil" ||
-    modal === "feedback";
-  const isChat = modal === "chat";
-  // Altura cheia so no chat logado: lista de conversas e conversa
-  // usam todo o espaco abaixo do item que abriu (maxHeight da
-  // cascata), com o campo de mensagem preso embaixo. Deslogado o
-  // filho abraca a entrada da conta, como as outras secoes.
-  const chatFillHeight = isChat && signedIn;
-  // Badge de nao lidas (#2) no botao menu, no rotulo STOIC e no
-  // item Chat: polling do kit com o chat fechado (0 deslogado) e
-  // onUnreadChange do chat aberto, que limpa o badge na hora ao
-  // abrir a conversa sem esperar o proximo polling confirmar.
+  // Janela STOIC de tela cheia (#4, molde HIDRATE.SE): entrada
+  // unica no menu, fora de popup/cascata, com abas Conta/Amigos/
+  // Chat/Perfil/Feedback.
+  const [stoicOpen, setStoicOpen] = useState(false);
+  // Badge de nao lidas (#2) no botao menu, no item STOIC e na aba
+  // Chat da janela: polling do kit com a janela fechada (0
+  // deslogado) e onUnreadChange da janela aberta, que limpa o
+  // badge na hora ao abrir a conversa sem esperar o polling.
   const polledChatUnread = useStoicChatUnread();
   const [chatUnread, setChatUnread] = useState(0);
   useEffect(() => {
@@ -163,30 +135,13 @@ export default function Index() {
     chatUnread > 0
       ? t.chatUnread.replace("{count}", String(chatUnread))
       : null;
-  // So o pop-up filho acompanha o teclado; fundo e menu pai parados.
-  const keyboardArea = useKeyboardArea(isStoicSection);
-  const openStoicSection = (section: MenuSection) => {
-    measureAnchorTop(sectionButtonRefs.current[section] ?? null, (top) => {
-      setCascadeAnchorTop(top);
-      setModal(section);
-    });
-  };
-  const closeCascade = () => {
-    setCascadeAnchorTop(null);
+  // Abrir a janela fecha o menu antes: nativo nao empilha Modals,
+  // entao espera o Modal do menu sair de cena.
+  const openStoic = () => {
     setModal(null);
+    if (Platform.OS === "web") setStoicOpen(true);
+    else setTimeout(() => setStoicOpen(true), 350);
   };
-  const backToMenu = () => {
-    setCascadeAnchorTop(null);
-    setModal("menu");
-  };
-  const childLayout = cascadeChildLayout({
-    windowWidth,
-    windowHeight: keyboardArea?.fullHeight ?? windowHeight,
-    maxWidth: 520,
-    depth: 1,
-    anchorTop: cascadeAnchorTop,
-    visibleHeight: keyboardArea?.height ?? null,
-  });
 
   // Formulario do commit
   const [amount, setAmount] = useState("");
@@ -340,14 +295,6 @@ export default function Index() {
       day: "2-digit",
       month: "2-digit",
     }).format(new Date(iso));
-
-  const stoicSections: { id: MenuSection; label: string }[] = [
-    { id: "conta", label: t.account },
-    { id: "amigos", label: t.friends },
-    { id: "chat", label: t.chat },
-    { id: "perfil", label: t.profile },
-    { id: "feedback", label: t.feedback },
-  ];
 
   const languageOptions: { id: LanguagePreference; label: string }[] = [
     { id: "system", label: t.languageSystem },
@@ -673,179 +620,90 @@ export default function Index() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Cascata: menu (pai) + secao STOIC (filho), todos abertos ──
-          Um unico Modal para a pilha inteira (nativo nao empilha
-          Modals). O filho fica deslocado ~10% para a esquerda, com o
-          topo alinhado ao botao que o abriu; tocar no pai volta um
-          nivel, tocar fora fecha tudo e o voltar do Android volta
-          um nivel. So o filho acompanha o teclado. */}
+      {/* ── Modal: menu (tema, idioma e entrada unica STOIC) ── */}
       <Modal
-        visible={modal === "menu" || isStoicSection}
+        visible={modal === "menu"}
         transparent
         animationType="fade"
-        onRequestClose={() => (isStoicSection ? backToMenu() : closeCascade())}
+        onRequestClose={() => setModal(null)}
       >
-        <View style={styles.cascadeBackdrop}>
+        <View style={styles.backdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={closeCascade}
+            onPress={() => setModal(null)}
             accessibilityLabel={t.close}
           />
-          <Pressable
-            style={[
-              styles.sheet,
-              { width: childLayout.width },
-              isStoicSection && styles.cascadeParent,
-            ]}
-            onPress={() => {
-              if (isStoicSection) backToMenu();
-            }}
-          >
-            <View pointerEvents={isStoicSection ? "none" : "auto"}>
-              <Text style={styles.sheetTitle}>{t.menu}</Text>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.menu}</Text>
 
-              <Text style={styles.label}>{t.theme}</Text>
-              <FeedbackPressable style={styles.btn} onPress={toggleTheme}>
-                <Text style={styles.btnText}>
-                  {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
-                </Text>
-              </FeedbackPressable>
+            <Text style={styles.label}>{t.theme}</Text>
+            <FeedbackPressable style={styles.btn} onPress={toggleTheme}>
+              <Text style={styles.btnText}>
+                {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
+              </Text>
+            </FeedbackPressable>
 
-              <Text style={styles.label}>{t.language}</Text>
-              <View style={styles.row}>
-                {languageOptions.map((option) => (
-                  <FeedbackPressable
-                    key={option.id}
-                    style={[
-                      styles.btn,
-                      styles.flexBtn,
-                      languagePreference === option.id && styles.btnPrimary,
-                    ]}
-                    onPress={() => setPreference(option.id)}
-                  >
-                    <Text
-                      style={
-                        languagePreference === option.id
-                          ? styles.btnPrimaryText
-                          : styles.btnText
-                      }
-                    >
-                      {option.label}
-                    </Text>
-                  </FeedbackPressable>
-                ))}
-              </View>
-
-              <View style={styles.stoicLabelRow}>
-                <Text style={[styles.label, styles.stoicLabel]}>STOIC</Text>
-                <UnreadBadge count={chatUnread} />
-              </View>
-              {stoicSections.map((section) => (
-                <View
-                  key={section.id}
-                  ref={(node) => {
-                    sectionButtonRefs.current[section.id] =
-                      node as MeasurableNode;
-                  }}
-                  collapsable={false}
+            <Text style={styles.label}>{t.language}</Text>
+            <View style={styles.row}>
+              {languageOptions.map((option) => (
+                <FeedbackPressable
+                  key={option.id}
+                  style={[
+                    styles.btn,
+                    styles.flexBtn,
+                    languagePreference === option.id && styles.btnPrimary,
+                  ]}
+                  onPress={() => setPreference(option.id)}
                 >
-                  <FeedbackPressable
-                    style={[
-                      styles.btn,
-                      styles.menuBtn,
-                      section.id === "chat" && styles.menuBtnRow,
-                    ]}
-                    onPress={() => openStoicSection(section.id)}
-                    accessibilityLabel={
-                      section.id === "chat" && chatUnreadLabel
-                        ? `${section.label}, ${chatUnreadLabel}`
-                        : section.label
+                  <Text
+                    style={
+                      languagePreference === option.id
+                        ? styles.btnPrimaryText
+                        : styles.btnText
                     }
                   >
-                    <Text style={styles.btnText}>{section.label}</Text>
-                    {section.id === "chat" ? (
-                      <UnreadBadge count={chatUnread} />
-                    ) : null}
-                  </FeedbackPressable>
-                </View>
+                    {option.label}
+                  </Text>
+                </FeedbackPressable>
               ))}
-
-              <FeedbackPressable
-                style={[styles.btn, styles.menuBtn]}
-                onPress={closeCascade}
-              >
-                <Text style={styles.btnText}>[ {t.close} ]</Text>
-              </FeedbackPressable>
             </View>
-          </Pressable>
 
-          {isStoicSection ? (
-            <View
-              style={[
-                styles.sheet,
-                styles.cascadeChild,
-                {
-                  width: childLayout.width,
-                  left: childLayout.left,
-                  top: childLayout.top,
-                  maxHeight: childLayout.maxHeight,
-                  // Chat logado ocupa a altura toda disponivel
-                  // abaixo do item (ou acima do teclado, quando
-                  // aberto: so este filho acompanha o teclado).
-                  ...(chatFillHeight
-                    ? { height: childLayout.maxHeight }
-                    : null),
-                },
-              ]}
+            {/* Entrada unica STOIC (#4): abre a janela de tela cheia
+                com todas as opcoes em abas; badge avisa nao lidas. */}
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
+              onPress={openStoic}
+              accessibilityLabel={
+                chatUnreadLabel ? `STOIC, ${chatUnreadLabel}` : "STOIC"
+              }
             >
-              <FeedbackPressable
-                style={[styles.btn, styles.menuBtn]}
-                onPress={backToMenu}
-              >
-                <Text style={styles.btnText}>[ {t.close} ]</Text>
-              </FeedbackPressable>
-              {isChat ? (
-                <StoicChat
-                  // O chat do kit fala PT/EN: passa o idioma do app.
-                  language={language}
-                  onUnreadChange={setChatUnread}
-                  // Deslogado nao ha conversa: mostra a entrada da
-                  // conta (chave) aqui dentro e, ao entrar, o
-                  // proprio StoicChat troca para a lista.
-                  signedOutContent={
-                    <StoicAccount
-                      sections={["conta"]}
-                      initialSection="conta"
-                      hideTitle
-                      hideThemeToggle
-                      onSyncNow={handleSyncNow}
-                      description={t.stoicDescription}
-                      style={styles.cascadeChildScroll}
-                    />
-                  }
-                  style={
-                    chatFillHeight
-                      ? styles.chatFill
-                      : styles.cascadeChildScroll
-                  }
-                />
-              ) : (
-                <ScrollView
-                  style={styles.cascadeChildScroll}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <StoicAccount
-                    key={modal}
-                    initialSection={modal as StoicSection}
-                    onSyncNow={handleSyncNow}
-                    description={t.stoicDescription}
-                  />
-                </ScrollView>
-              )}
-            </View>
-          ) : null}
+              <Text style={styles.btnText}>STOIC</Text>
+              <UnreadBadge count={chatUnread} />
+            </FeedbackPressable>
+
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => setModal(null)}
+            >
+              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            </FeedbackPressable>
+          </View>
         </View>
       </Modal>
+
+      {/* Janela STOIC (#4): tela cheia, abas Conta/Amigos/Chat/
+          Perfil/Feedback, descricao e status do backup abaixo do
+          container, tema/identidade do Cash (kit) e teclado
+          tratado pelo kit. */}
+      <StoicWindow
+        visible={stoicOpen}
+        onClose={() => setStoicOpen(false)}
+        language={language}
+        onSyncNow={handleSyncNow}
+        description={t.stoicDescription}
+        statusText={syncLabel}
+        onUnreadChange={setChatUnread}
+      />
 
     </SafeAreaView>
   );
@@ -999,49 +857,12 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       borderColor: C.border,
       padding: 18,
     },
-    stoicSheet: { maxWidth: 560 },
-    // Cascata: o pai ganha sombra/borda para se separar do filho; o
-    // filho e absoluto (left/top/maxHeight vem do cascadeChildLayout).
-    // Sem padding: o filho absoluto usa coordenadas da janela
-    // (topo medido do botao), entao o backdrop nao pode deslocar.
-    cascadeBackdrop: {
-      flex: 1,
-      backgroundColor: C.overlay,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    cascadeParent: {
-      shadowColor: "#000",
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.25,
-      shadowRadius: 12,
-      elevation: 8,
-    },
-    cascadeChild: {
-      position: "absolute",
-      zIndex: 2,
-      shadowColor: "#000",
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.25,
-      shadowRadius: 12,
-      elevation: 8,
-    },
-    cascadeChildScroll: { flexShrink: 1, minHeight: 0 },
-    chatFill: { flex: 1, minHeight: 0 },
     menuBtnRow: {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "center",
       gap: 8,
     },
-    stoicLabelRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-      marginTop: 14,
-      marginBottom: 8,
-    },
-    stoicLabel: { marginTop: 0, marginBottom: 0 },
     sheetTitle: { ...font, fontSize: 20, color: C.text, marginBottom: 14 },
     label: {
       ...font,

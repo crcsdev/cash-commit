@@ -15,12 +15,13 @@ export {
   createStoicClient,
   generateKeyFile,
   isValidUsername,
+  sanitizeUsername,
   parseKeyFile,
   type StoicApiError,
   type StoicClient,
 } from "./client";
 
-export { pickImageFile, pickKeyFile, saveKeyFile } from "./keyFile";
+export { pickAnyFile, pickImageFile, pickKeyFile, saveKeyFile } from "./keyFile";
 
 export {
   StoicProvider,
@@ -55,6 +56,8 @@ export {
 export {
   fontFamily,
   radius,
+  simpleRadius,
+  stoicSimplePalettes,
   spacing,
   stoicPalettes,
   StoicThemeProvider,
@@ -63,6 +66,7 @@ export {
   typography,
   useStoicTheme,
   useTheme,
+  type DesignMode,
   type StoicRadius,
   type StoicThemeColorsOverride,
   type StoicThemeValue,
@@ -106,7 +110,10 @@ export type {
   FriendRequest,
   Profile,
   StoicChatFriend,
+  StoicChatGroup,
   StoicConversation,
+  StoicFileShare,
+  StoicMessageFile,
   StoicKeyFile,
   StoicLegalStatus,
   StoicMessage,
@@ -124,3 +131,5 @@ export type {
 } from "./types";
 
 export type { StoicAccountCache } from "./accountCache";
+
+export { StoicWindow, type StoicWindowProps, type StoicWindowSection } from "./components/StoicWindow";

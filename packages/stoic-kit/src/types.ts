@@ -6,6 +6,7 @@ export type StoicUser = {
   quotaBytes?: number | null;
   unlimited?: boolean;
   displayName?: string | null;
+  status?: string | null;
   hasAvatar?: boolean;
   isAdmin?: boolean;
   lastSeenAt?: string | null;
@@ -19,6 +20,7 @@ export type StoicProfile = {
   id: string | number;
   username: string;
   displayName: string | null;
+  status?: string | null;
   hasAvatar: boolean;
   isAdmin?: boolean;
 };
@@ -89,6 +91,7 @@ export type FeedbackItem = {
 export type FriendPerson = {
   username: string;
   displayName: string | null;
+  status?: string | null;
   hasAvatar: boolean;
   isAdmin?: boolean;
   avatarUrl: string | null; // caminho /api/users/<username>/avatar
@@ -121,8 +124,16 @@ export type AuthResponse = {
 export type StoicChatFriend = {
   username: string;
   displayName: string | null;
+  status?: string | null;
   hasAvatar: boolean;
   isAdmin?: boolean;
+};
+
+export type StoicMessageFile = {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string | null;
 };
 
 export type StoicMessage = {
@@ -132,6 +143,27 @@ export type StoicMessage = {
   /** true = eu enviei; false = o amigo enviou. */
   mine: boolean;
   readAt: string | null;
+  senderUsername?: string | null;
+  senderDisplayName?: string | null;
+  file?: StoicMessageFile | null;
+};
+
+export type StoicChatGroup = {
+  id: number;
+  name: string;
+  members: StoicChatFriend[];
+  lastMessage: StoicMessage | null;
+  unread: number;
+};
+
+export type StoicFileShare = {
+  id: number;
+  status: string;
+  createdAt: string;
+  file: StoicMessageFile;
+  from: FriendPerson | null;
+  to: FriendPerson | null;
+  mine: boolean;
 };
 
 /** Uma linha da lista de conversas: amigo + ultima mensagem + nao lidas. */
