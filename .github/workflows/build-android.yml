@@ -97,7 +97,7 @@ jobs:
       - name: Instalar dependencias e EAS CLI
         run: |
           npm ci --prefix .
-          npm install -g eas-cli@latest
+          npm install -g eas-cli@28.4.1
 
       - name: Build local (sem gastar cota EAS)
         working-directory: .
