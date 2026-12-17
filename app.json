@@ -37,7 +37,7 @@
     "version": "1.0.0",
     "web": {
       "bundler": "metro",
-      "favicon": "./public/logo512.png",
+      "favicon": "./public/favicon.png",
       "output": "static"
     }
   }
