@@ -1,6 +1,7 @@
 // PT/EN seguindo o aparelho, com troca manual salva no aparelho
 // (padrao dos outros apps: sistema por padrao, manual vence).
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { pageLanguage, syncWebHead } from "./seo-head";
 import { Platform } from "react-native";
 import {
   createContext,
@@ -167,14 +168,19 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   const [langResolved, setLangResolved] = useState(false);
 
   useEffect(() => {
-    setSystemLanguage(deviceLanguage());
     AsyncStorage.getItem(PREF_KEY)
       .then((saved) => {
         if (saved === "pt" || saved === "en" || saved === "system") {
+          // Preferencia salva vence a URL (system segue o aparelho).
           setPreferenceState(saved);
+          if (saved === "system") setSystemLanguage(deviceLanguage());
+        } else {
+          // Sem preferencia salva vale a pagina pre-renderizada
+          // (/ pt, /en/ en); fora da web, o aparelho.
+          setSystemLanguage((pageLanguage() as Language | null) ?? deviceLanguage());
         }
       })
-      .catch(() => {})
+      .catch(() => setSystemLanguage(deviceLanguage()))
       .finally(() => setLangResolved(true));
   }, []);
 
@@ -186,7 +192,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // resolver a preferencia salva, para nao desfazer o langBoot da pintura.
   useEffect(() => {
     if (langResolved && Platform.OS === "web" && typeof document !== "undefined") {
-      document.documentElement.lang = language === "pt" ? "pt-BR" : "en";
+      syncWebHead(language);
     }
   }, [language, langResolved]);
 

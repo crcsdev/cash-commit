@@ -1,0 +1,18 @@
+{
+  "pt": {
+    "title": "Cash Commit | Controle financeiro pessoal",
+    "description": "Controle financeiro pessoal inspirado em commits: movimentações, saldos, gráficos e sincronização opcional com a conta STOIC.",
+    "ogDescription": "Controle financeiro pessoal inspirado em commits, com saldos e gráficos.",
+    "locale": "pt-BR",
+    "ogLocale": "pt_BR",
+    "intro": "Controle financeiro pessoal inspirado em commits: cada movimentação é registrada com um toque, com saldos, categorias e gráficos. Os dados ficam no aparelho, com sincronização opcional pela conta STOIC."
+  },
+  "en": {
+    "title": "Cash Commit | Personal finance tracker",
+    "description": "Personal finance tracker inspired by commits: transactions, balances, charts and optional STOIC account sync.",
+    "ogDescription": "Personal finance tracker inspired by commits, with balances and charts.",
+    "locale": "en",
+    "ogLocale": "en_US",
+    "intro": "A personal finance tracker inspired by commits: each transaction is logged with one tap, with balances, categories and charts. Data stays on the device, with optional sync through a STOIC account."
+  }
+}

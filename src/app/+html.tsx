@@ -31,38 +31,42 @@ export default function Root({ children }: PropsWithChildren) {
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <link rel="manifest" href="/manifest.json" />
         <script dangerouslySetInnerHTML={{ __html: sw }} />
+        <title>{"Cash Commit | Controle financeiro pessoal"}</title>
         <meta
           name="description"
-          content="Controle financeiro pessoal inspirado em commits."
+          content="Controle financeiro pessoal inspirado em commits: movimentações, saldos, gráficos e sincronização opcional com a conta STOIC."
         />
         <meta name="keywords" content="finance, money, PWA" />
         <meta name="author" content="crcs.dev" />
         <meta name="robots" content="index, follow" />
         <link rel="canonical" href="https://cash.crcs.pro/" />
+                <link rel="alternate" hrefLang="pt-BR" href="https://cash.crcs.pro/" />
+                <link rel="alternate" hrefLang="en" href="https://cash.crcs.pro/en/" />
+                <link rel="alternate" hrefLang="x-default" href="https://cash.crcs.pro/" />
         <link rel="apple-touch-icon" href="/apple-icon.png" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content="Cash Commit" />
-        <meta property="og:title" content="Cash Commit" />
+        <meta property="og:title" content="Cash Commit | Controle financeiro pessoal" />
         <meta
           property="og:description"
-          content="Controle financeiro pessoal inspirado em commits."
+          content="Controle financeiro pessoal inspirado em commits, com saldos e gráficos."
         />
         <meta property="og:url" content="https://cash.crcs.pro/" />
         <meta property="og:image" content="https://cash.crcs.pro/og-image.png" />
         <meta property="og:locale" content="pt_BR" />
         <meta property="og:locale:alternate" content="en_US" />
         <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content="Cash Commit" />
+        <meta name="twitter:title" content="Cash Commit | Controle financeiro pessoal" />
         <meta
           name="twitter:description"
-          content="Controle financeiro pessoal inspirado em commits."
+          content="Controle financeiro pessoal inspirado em commits, com saldos e gráficos."
         />
         <meta name="twitter:image" content="https://cash.crcs.pro/og-image.png" />
                 <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: "{\"@context\": \"https://schema.org\", \"@type\": \"WebApplication\", \"name\": \"Cash Commit\", \"url\": \"https://cash.crcs.pro/\", \"description\": \"Controle financeiro pessoal inspirado em commits: um botao + para cada movimentacao, saldos, graficos e sync STOIC.\", \"applicationCategory\": \"UtilitiesApplication\", \"operatingSystem\": \"Web, Android, iOS\", \"offers\": {\"@type\": \"Offer\", \"price\": \"0\", \"priceCurrency\": \"BRL\"}, \"author\": {\"@type\": \"Person\", \"name\": \"Caio Ronald Carlos da Silva\", \"url\": \"https://crcs.pro/\"}}" }}
+          dangerouslySetInnerHTML={{ __html: "{\"@context\": \"https://schema.org\", \"@type\": \"WebApplication\", \"name\": \"Cash Commit\", \"url\": \"https://cash.crcs.pro/\", \"description\": \"Controle financeiro pessoal inspirado em commits: um botao + para cada movimentacao, saldos, graficos e sync STOIC.\", \"applicationCategory\": \"UtilitiesApplication\", \"operatingSystem\": \"Web, Android, iOS\", \"offers\": {\"@type\": \"Offer\", \"price\": \"0\", \"priceCurrency\": \"BRL\"}, \"author\": {\"@type\": \"Organization\", \"name\": \"crcs.dev\", \"url\": \"https://crcs.pro/\"}}" }}
         />
         <ScrollViewStyleReset />
         {headNodes}
@@ -115,4 +119,4 @@ const themeBoot = `
 // Idioma salvo antes da pintura (padrao CALC): o HTML nasce pt-BR e
 // este script ajusta <html lang> ao idioma escolhido/sistema antes de
 // pintar, para o Chrome nao oferecer traduzir pagina ja em portugues.
-const langBoot = `(function(){try{var saved=localStorage.getItem('@cash-commit/language_preference');if(saved==='pt')document.documentElement.lang='pt-BR';else if(saved==='en')document.documentElement.lang='en';else if(!navigator.language.toLowerCase().startsWith('pt'))document.documentElement.lang='en';}catch(e){}})();`;
+const langBoot = `(function(){try{var saved=localStorage.getItem('@cash-commit/language_preference');if(saved==='pt')document.documentElement.lang='pt-BR';else if(saved==='en')document.documentElement.lang='en';else if(saved==='system'&&!navigator.language.toLowerCase().startsWith('pt'))document.documentElement.lang='en';}catch(e){}})();`;

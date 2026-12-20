@@ -15,7 +15,7 @@ test("html lang acompanha idioma do app (Chrome nao oferece traduzir PT)", () =>
   assert.match(html, /document\.documentElement\.lang='pt-BR'/);
   assert.match(html, /document\.documentElement\.lang='en'/);
   // provider sincroniza ao trocar, so apos resolver o salvo
-  assert.match(i18n, /document\.documentElement\.lang = language === "pt" \? "pt-BR" : "en"/);
+  assert.match(i18n, /syncWebHead\(language\)/);
   assert.match(i18n, /langResolved/);
   // vizinhos: manifest, tema e controle de idioma continuam
   assert.match(html, /rel="manifest"/);
