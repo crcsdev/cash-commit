@@ -12,7 +12,7 @@ module.exports = {
 	maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
 	// Rota profunda (ex.: /user/stoic) offline cai no index do app.
 	navigateFallback: '/index.html',
-	navigateFallbackDenylist: [/^\/api\//, /^\/dav\//, /^\/privacidade/, /^\/privacy/, /^\/termos/, /^\/terms/, /^\/en(\/|$)/],
+	navigateFallbackDenylist: [/^\/api\//, /^\/dav\//, /^\/privacidade/, /^\/privacy/, /^\/termos/, /^\/terms/, /^\/(en|es|de|it|ja|he)(\/|$)/],
 	skipWaiting: true,
 	clientsClaim: true,
 	cleanupOutdatedCaches: true,

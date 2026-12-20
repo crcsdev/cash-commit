@@ -14,5 +14,45 @@
     "locale": "en",
     "ogLocale": "en_US",
     "intro": "A personal finance tracker inspired by commits: each transaction is logged with one tap, with balances, categories and charts. Data stays on the device, with optional sync through a STOIC account."
+  },
+  "es": {
+    "title": "Cash Commit | Control financiero personal",
+    "description": "Control financiero personal inspirado en commits: movimientos, saldos, gráficos y sincronización opcional con la cuenta STOIC.",
+    "ogDescription": "Control financiero personal inspirado en commits, con saldos y gráficos.",
+    "locale": "es",
+    "ogLocale": "es_ES",
+    "intro": "Control financiero personal inspirado en commits: cada movimiento se registra con un toque, con saldos, categorías y gráficos. Los datos quedan en el dispositivo, con sincronización opcional por la cuenta STOIC."
+  },
+  "de": {
+    "title": "Cash Commit | Persönliche Finanzübersicht",
+    "description": "Persönliche Finanzübersicht, inspiriert von Commits: Transaktionen, Salden, Diagramme und optionale Synchronisierung mit dem STOIC-Konto.",
+    "ogDescription": "Persönliche Finanzübersicht, inspiriert von Commits, mit Salden und Diagrammen.",
+    "locale": "de",
+    "ogLocale": "de_DE",
+    "intro": "Persönliche Finanzübersicht, inspiriert von Commits: jede Transaktion wird mit einem Tipp erfasst, mit Salden, Kategorien und Diagrammen. Die Daten bleiben auf dem Gerät, mit optionaler Synchronisierung über das STOIC-Konto."
+  },
+  "it": {
+    "title": "Cash Commit | Controllo finanziario personale",
+    "description": "Controllo finanziario personale ispirato ai commit: movimenti, saldi, grafici e sincronizzazione facoltativa con l'account STOIC.",
+    "ogDescription": "Controllo finanziario personale ispirato ai commit, con saldi e grafici.",
+    "locale": "it",
+    "ogLocale": "it_IT",
+    "intro": "Controllo finanziario personale ispirato ai commit: ogni movimento si registra con un tocco, con saldi, categorie e grafici. I dati restano sul dispositivo, con sincronizzazione facoltativa tramite l'account STOIC."
+  },
+  "ja": {
+    "title": "Cash Commit | 個人向け家計管理",
+    "description": "コミットに着想を得た個人向け家計管理：取引、残高、グラフ、任意のSTOICアカウント同期。",
+    "ogDescription": "コミットに着想を得た個人向け家計管理。残高とグラフ付き。",
+    "locale": "ja",
+    "ogLocale": "ja_JP",
+    "intro": "コミットに着想を得た個人向け家計管理：すべての取引をワンタップで記録し、残高、カテゴリ、グラフを表示。データはデバイスに残り、任意でSTOICアカウントと同期できます。"
+  },
+  "he": {
+    "title": "Cash Commit | ניהול כספים אישי",
+    "description": "ניהול כספים אישי בהשראת קומיטים: תנועות, יתרות, גרפים וסנכרון אופציונלי עם חשבון STOIC.",
+    "ogDescription": "ניהול כספים אישי בהשראת קומיטים, עם יתרות וגרפים.",
+    "locale": "he",
+    "ogLocale": "he_IL",
+    "intro": "ניהול כספים אישי בהשראת קומיטים: כל תנועה נרשמת בהקשה אחת, עם יתרות, קטגוריות וגרפים. הנתונים נשארים במכשיר, עם סנכרון אופציונלי דרך חשבון STOIC."
   }
 }

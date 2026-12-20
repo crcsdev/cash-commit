@@ -10,7 +10,7 @@ export default function Root({ children }: PropsWithChildren) {
     useServerDocumentContext();
 
   return (
-    <html lang="pt-BR" {...htmlAttributes}>
+    <html lang="pt-BR" dir="ltr" {...htmlAttributes}>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -42,6 +42,11 @@ export default function Root({ children }: PropsWithChildren) {
         <link rel="canonical" href="https://cash.crcs.pro/" />
                 <link rel="alternate" hrefLang="pt-BR" href="https://cash.crcs.pro/" />
                 <link rel="alternate" hrefLang="en" href="https://cash.crcs.pro/en/" />
+                <link rel="alternate" hrefLang="es" href="https://cash.crcs.pro/es/" />
+                <link rel="alternate" hrefLang="de" href="https://cash.crcs.pro/de/" />
+                <link rel="alternate" hrefLang="it" href="https://cash.crcs.pro/it/" />
+                <link rel="alternate" hrefLang="ja" href="https://cash.crcs.pro/ja/" />
+                <link rel="alternate" hrefLang="he" href="https://cash.crcs.pro/he/" />
                 <link rel="alternate" hrefLang="x-default" href="https://cash.crcs.pro/" />
         <link rel="apple-touch-icon" href="/apple-icon.png" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -57,6 +62,11 @@ export default function Root({ children }: PropsWithChildren) {
         <meta property="og:image" content="https://cash.crcs.pro/og-image.png" />
         <meta property="og:locale" content="pt_BR" />
         <meta property="og:locale:alternate" content="en_US" />
+        <meta property="og:locale:alternate" content="es_ES" />
+        <meta property="og:locale:alternate" content="de_DE" />
+        <meta property="og:locale:alternate" content="it_IT" />
+        <meta property="og:locale:alternate" content="ja_JP" />
+        <meta property="og:locale:alternate" content="he_IL" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content="Cash Commit | Controle financeiro pessoal" />
         <meta
@@ -72,6 +82,8 @@ export default function Root({ children }: PropsWithChildren) {
         {headNodes}
       </head>
       <body {...bodyAttributes}>
+        {/* Texto real sem JavaScript (SEO); o pre-render troca pelo idioma de cada rota. */}
+        <noscript><main><h1>Cash Commit | Controle financeiro pessoal</h1><p>Controle financeiro pessoal inspirado em commits: cada movimentação é registrada com um toque, com saldos, categorias e gráficos. Os dados ficam no aparelho, com sincronização opcional pela conta STOIC.</p></main></noscript>
         {children}
         {bodyNodes}
       </body>
@@ -119,4 +131,4 @@ const themeBoot = `
 // Idioma salvo antes da pintura (padrao CALC): o HTML nasce pt-BR e
 // este script ajusta <html lang> ao idioma escolhido/sistema antes de
 // pintar, para o Chrome nao oferecer traduzir pagina ja em portugues.
-const langBoot = `(function(){try{var saved=localStorage.getItem('@cash-commit/language_preference');if(saved==='pt')document.documentElement.lang='pt-BR';else if(saved==='en')document.documentElement.lang='en';else if(saved==='system'&&!navigator.language.toLowerCase().startsWith('pt'))document.documentElement.lang='en';}catch(e){}})();`;
+const langBoot = `(function(){try{var map={pt:'pt-BR',en:'en',es:'es',de:'de',it:'it',ja:'ja',he:'he'};var saved=localStorage.getItem('@cash-commit/language_preference');var route=(location.pathname.match(/^\/(en|es|de|it|ja|he)\/?$/)||[])[1];var nav=(navigator.language||'en').toLowerCase().split('-')[0];var lang=map[saved]?saved:(route||(map[nav]?nav:'en'));document.documentElement.lang=map[lang];document.documentElement.dir=lang==='he'?'rtl':'ltr';}catch(e){}})();`;

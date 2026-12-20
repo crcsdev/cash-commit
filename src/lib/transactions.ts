@@ -76,8 +76,12 @@ export function parseAmountToCents(input: string): number | null {
   return cents > 0 ? cents : null;
 }
 
-export function formatMoney(cents: number, language: "pt" | "en"): string {
-  return new Intl.NumberFormat(language === "pt" ? "pt-BR" : "en-US", {
+const MONEY_LOCALES: Record<string, string> = {
+  pt: "pt-BR", en: "en-US", es: "es", de: "de", it: "it", ja: "ja", he: "he",
+};
+
+export function formatMoney(cents: number, language: string): string {
+  return new Intl.NumberFormat(MONEY_LOCALES[language] ?? "en-US", {
     style: "currency",
     currency: "BRL",
   }).format(cents / 100);

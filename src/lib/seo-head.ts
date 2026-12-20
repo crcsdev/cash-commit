@@ -1,6 +1,7 @@
-// Textos de <head> por idioma (SEO/i18n): fonte unica em
-// head-text.json, usada pelo app (syncWebHead) e pelo pre-render
-// de deploy (scripts/prerender-i18n.mjs gera / e /en/ com hreflang).
+// Textos de <head> por idioma (SEO/i18n, 7 idiomas do
+// HIDRATE.SE): fonte unica em head-text.json, usada pelo app
+// (syncWebHead) e pelo pre-render de deploy
+// (scripts/prerender-i18n.mjs gera /, /en/, /es/ ... com hreflang).
 // Ver docs/SEO-I18N.md.
 import headText from "./head-text.json";
 
@@ -16,21 +17,25 @@ export interface HeadText {
 export const HEAD_TEXT = headText as Record<string, HeadText>;
 export const SEO_SITE = "https://cash.crcs.pro";
 
-// Idioma da pagina pre-renderizada (/ = pt, /en/ = en), para a
-// primeira visita sem preferencia salva. O caminho manda; sem
-// caminho de idioma, vale o lang do HTML. Null fora da web.
+// <html lang> de cada idioma (pt nasce pt-BR).
+export const HTML_LANG: Record<string, string> = {
+    pt: "pt-BR", en: "en", es: "es", de: "de", it: "it", ja: "ja", he: "he",
+};
+
+// Hebraico e RTL; os outros 6 sao LTR.
+export const languageDir = (language: string): "rtl" | "ltr" =>
+    language === "he" ? "rtl" : "ltr";
+
+// Idioma da rota de SEO (/en/ /es/ ...), para a primeira visita
+// sem preferencia salva. So o caminho manda: na raiz vale o
+// idioma do navegador/aparelho, nao o lang pt-BR do HTML.
+// Null fora da web ou fora das rotas de idioma.
 export function pageLanguage(): string | null {
     try {
         if (typeof window === "undefined") return null;
         const segment = window.location.pathname.split("/")[1];
         if (segment && segment !== "pt" && HEAD_TEXT[segment]) return segment;
-        if (typeof document !== "undefined") {
-            const pageLang = document.documentElement.lang
-                ?.toLowerCase()
-                .split("-")[0];
-            if (pageLang && HEAD_TEXT[pageLang]) return pageLang;
-        }
-    } catch { /* sem window/document: segue o aparelho */ }
+    } catch { /* sem window: segue o aparelho */ }
     return null;
 }
 
@@ -48,6 +53,7 @@ export function syncWebHead(language: string) {
         const text = HEAD_TEXT[language] ?? HEAD_TEXT.en;
         const url = `${SEO_SITE}${language === "pt" ? "/" : `/${language}/`}`;
         document.documentElement.lang = text.locale;
+        document.documentElement.dir = languageDir(language);
         document.title = text.title;
         setMeta('meta[name="description"]', text.description);
         setMeta('meta[property="og:title"]', text.title);

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
     HEAD_TEXT,
     LANGS,
+    langDir,
     langUrl,
     renderHtml,
     renderSitemap,
@@ -28,11 +29,11 @@ const source = `<!doctype html>
 </head><body><div id="root"></div></body></html>`;
 
 test("cada idioma nasce com lang, titulo, descricao e canonical proprios", () => {
-    assert.deepEqual(LANGS, ["pt", "en"]);
+    assert.deepEqual(LANGS, ["pt", "en", "es", "de", "it", "ja", "he"]);
     for (const lang of LANGS) {
         const html = renderHtml(source, lang);
         const text = HEAD_TEXT[lang];
-        assert.ok(html.includes(`<html lang="${text.locale}">`), lang);
+        assert.ok(html.includes(`<html lang="${text.locale}" dir="${langDir(lang)}">`), lang);
         assert.ok(html.includes(`<title>${text.title}</title>`), lang);
         assert.ok(html.includes(`content="${text.description}"`), lang);
         assert.ok(html.includes(`property="og:title" content="${text.title}"`), lang);
@@ -81,7 +82,7 @@ test("sitemap lista os idiomas com alternates e paginas legais", () => {
 
 test("rota [lang] validada, idioma da pagina e vizinhos intactos", () => {
     const route = readFileSync(new URL("../src/app/[lang].tsx", import.meta.url), "utf8");
-    assert.ok(route.includes('["en"]'), "rota so aceita idiomas existentes");
+    assert.ok(route.includes('["en", "es", "de", "it", "ja", "he"]'), "rota so aceita idiomas existentes");
     assert.ok(route.includes("Redirect"), "idioma invalido volta para /");
     const i18n = readFileSync(new URL("../src/lib/i18n.tsx", import.meta.url), "utf8");
     assert.ok(i18n.includes("pageLanguage"), "sem preferencia salva vale a pagina");
@@ -97,7 +98,7 @@ test("rota [lang] validada, idioma da pagina e vizinhos intactos", () => {
     assert.ok(robots.includes("Sitemap: https://cash.crcs.pro/sitemap.xml"));
     const workbox = readFileSync(new URL("../workbox-config.js", import.meta.url), "utf8");
     assert.ok(workbox.includes("navigateFallbackDenylist"), "denylist");
-    assert.ok(workbox.includes("/en"), "denylist /en");
+    assert.ok(workbox.includes("(en|es|de|it|ja|he)"), "denylist /en");
     assert.ok(workbox.includes("html"), "precache html");
     const manifest = readFileSync(new URL("../public/manifest.json", import.meta.url), "utf8");
     assert.ok(manifest.includes('"start_url"'), "manifest intacto");

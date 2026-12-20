@@ -1,7 +1,7 @@
 import { Redirect, useLocalSearchParams } from "expo-router";
 import Index from "./index";
 
-const LANGS = ["en"];
+const LANGS = ["en", "es", "de", "it", "ja", "he"];
 
 // Entradas de SEO por idioma (/en/): o deploy gera um index.html
 // estatico para cada uma (scripts/prerender-i18n.mjs) e esta rota

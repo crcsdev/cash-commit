@@ -11,9 +11,10 @@ No deploy (`npm run build`), depois do `expo export`,
 | URL | Idioma |
 |---|---|
 | `/` | portugues (padrao, `x-default`) |
-| `/en/` | ingles |
+| `/en/` `/es/` `/de/` `/it/` `/ja/` `/he/` | os outros 6 idiomas do app |
 
-Cada entrada ja nasce com `<html lang>`, titulo, descricao,
+Cada entrada ja nasce com `<html lang>` (hebraico tambem
+`dir="rtl"`), titulo, descricao,
 canonical proprio, Open Graph/Twitter, JSON-LD (`inLanguage`, autor
 Organization crcs.dev), `hreflang` ligando todas as versoes e um
 texto real no `<noscript>`. O `sitemap.xml` e gerado junto, com os

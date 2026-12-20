@@ -47,7 +47,7 @@ test("tela abre StoicWindow com sync, descricao, status e idioma", () => {
   const screen = read("../src/app/index.tsx");
   assert.match(screen, /<StoicWindow/);
   assert.match(screen, /visible=\{stoicOpen\}/);
-  assert.match(screen, /language=\{language\}/);
+  assert.match(screen, /language=\{language === "pt" \? "pt" : "en"\}/);
   assert.match(screen, /onSyncNow=\{handleSyncNow\}/);
   assert.match(screen, /description=\{t\.stoicDescription\}/);
   assert.match(screen, /statusText=\{syncLabel\}/);

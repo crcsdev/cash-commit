@@ -33,6 +33,7 @@ import {
   type ThemeColors,
 } from "stoic-kit";
 import { useI18n, type LanguagePreference } from "../lib/i18n";
+import { HTML_LANG } from "../lib/seo-head";
 import { loadCashData, loadTransactions, saveTransactions } from "../lib/storage";
 import {
   CATEGORIES,
@@ -219,14 +220,14 @@ export default function Index() {
   );
   const monthName = useMemo(
     () =>
-      new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
+      new Intl.DateTimeFormat(HTML_LANG[language], {
         month: "long",
         year: "numeric",
       }).format(selectedMonth),
     [language, selectedMonth],
   );
   const shortMonth = (year: number, month: number) =>
-    new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
+    new Intl.DateTimeFormat(HTML_LANG[language], {
       month: "short",
     })
       .format(new Date(year, month, 1))
@@ -291,15 +292,20 @@ export default function Index() {
   };
 
   const formatDate = (iso: string) =>
-    new Intl.DateTimeFormat(language === "pt" ? "pt-BR" : "en-US", {
+    new Intl.DateTimeFormat(HTML_LANG[language], {
       day: "2-digit",
       month: "2-digit",
     }).format(new Date(iso));
 
   const languageOptions: { id: LanguagePreference; label: string }[] = [
     { id: "system", label: t.languageSystem },
-    { id: "pt", label: "pt" },
-    { id: "en", label: "en" },
+    { id: "pt", label: "Português" },
+    { id: "en", label: "English" },
+    { id: "es", label: "Español" },
+    { id: "de", label: "Deutsch" },
+    { id: "it", label: "Italiano" },
+    { id: "ja", label: "日本語" },
+    { id: "he", label: "עברית" },
   ];
 
   return (
@@ -644,13 +650,13 @@ export default function Index() {
             </FeedbackPressable>
 
             <Text style={styles.label}>{t.language}</Text>
-            <View style={styles.row}>
+            <View style={[styles.row, styles.languageRow]}>
               {languageOptions.map((option) => (
                 <FeedbackPressable
                   key={option.id}
                   style={[
                     styles.btn,
-                    styles.flexBtn,
+                    styles.languageBtn,
                     languagePreference === option.id && styles.btnPrimary,
                   ]}
                   onPress={() => setPreference(option.id)}
@@ -698,7 +704,7 @@ export default function Index() {
       <StoicWindow
         visible={stoicOpen}
         onClose={() => setStoicOpen(false)}
-        language={language}
+        language={language === "pt" ? "pt" : "en"}
         onSyncNow={handleSyncNow}
         description={t.stoicDescription}
         statusText={syncLabel}
@@ -883,6 +889,9 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       fontSize: 16,
     },
     row: { flexDirection: "row", gap: 8, marginTop: 14 },
+    // Seletor com sistema + 7 idiomas: quebra em linhas de 3.
+    languageRow: { flexWrap: "wrap" },
+    languageBtn: { flexGrow: 1, flexBasis: "30%" },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     chip: {
       borderWidth: 1,

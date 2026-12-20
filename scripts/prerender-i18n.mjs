@@ -22,7 +22,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const HEAD_TEXT = JSON.parse(
     readFileSync(join(root, "src/lib/head-text.json"), "utf8"),
 );
-export const LANGS = Object.keys(HEAD_TEXT);
+export const LANGS = ["pt", "en", "es", "de", "it", "ja", "he"].filter(
+    (l) => HEAD_TEXT[l],
+);
 export const SITE = "https://cash.crcs.pro";
 const APP_NAME = "Cash Commit";
 // Paginas legais/documentacao que tambem entram no sitemap. Entradas
@@ -35,6 +37,7 @@ const PRESERVE_SITEMAP = false;
 
 export const langPath = (lang) => (lang === "pt" ? "/" : `/${lang}/`);
 export const langUrl = (lang) => `${SITE}${langPath(lang)}`;
+export const langDir = (lang) => (lang === "he" ? "rtl" : "ltr");
 
 const esc = (s) =>
     s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
@@ -68,7 +71,7 @@ export function renderHtml(source, lang) {
     const url = langUrl(lang);
     let html = source;
 
-    html = html.replace(/<html lang="[^"]*">/, `<html lang="${text.locale}">`);
+    html = html.replace(/<html lang="[^"]*"( dir="[^"]*")?/, `<html lang="${text.locale}" dir="${langDir(lang)}"`);
     if (/<title>[^<]*<\/title>/.test(html)) {
         html = html.replace(/<title>[^<]*<\/title>/, `<title>${esc(text.title)}</title>`);
     } else {

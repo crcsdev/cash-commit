@@ -1,4 +1,5 @@
-// PT/EN seguindo o aparelho, com troca manual salva no aparelho
+// 7 idiomas do HIDRATE.SE (pt/en/es/de/it/ja/he) seguindo o
+// aparelho, com troca manual salva no aparelho
 // (padrao dos outros apps: sistema por padrao, manual vence).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { pageLanguage, syncWebHead } from "./seo-head";
@@ -13,7 +14,11 @@ import {
 } from "react";
 import type { CategoryId } from "./transactions";
 
-export type Language = "pt" | "en";
+export type Language = "pt" | "en" | "es" | "de" | "it" | "ja" | "he";
+
+export const LANGUAGES: Language[] = [
+  "pt", "en", "es", "de", "it", "ja", "he",
+];
 export type LanguagePreference = "system" | Language;
 
 const PREF_KEY = "@cash-commit/language_preference";
@@ -138,13 +143,311 @@ const en: Strings = {
   },
 };
 
+const es: Strings = {
+  subtitle: "haz commit de cada movimiento",
+  menu: "menú",
+  close: "cerrar",
+  currentBalance: "saldo actual",
+  monthBalance: "saldo del mes",
+  previousMonth: "mes anterior",
+  nextMonth: "mes siguiente",
+  chartTitle: "últimos 6 meses",
+  byCategory: "por categoría",
+  monthTransactions: "movimientos del mes",
+  emptyMonth: "ningún movimiento este mes.",
+  monthIn: "entradas",
+  monthOut: "salidas",
+  recent: "movimientos recientes",
+  empty: "aún no hay movimientos. toca + para hacer commit del primero.",
+  newTransaction: "nuevo movimiento",
+  amount: "valor",
+  amountPlaceholder: "0,00",
+  typeIn: "entrada",
+  typeOut: "salida",
+  description: "descripción",
+  descriptionPlaceholder: "ej.: mercado, salario...",
+  category: "categoría",
+  save: "commit",
+  cancel: "cancelar",
+  invalidAmount: "escribe un valor válido, mayor que cero.",
+  delete: "borrar",
+  theme: "tema",
+  themeLight: "claro",
+  themeDark: "oscuro",
+  language: "idioma",
+  languageSystem: "dispositivo",
+  chatUnread: "{count} mensajes no leídos",
+  syncNow: "sincronizar ahora",
+  syncSignedOut: "sin sesión: todo queda solo en este dispositivo",
+  syncSynced: "sincronizado con STOIC",
+  syncPending: "pendiente de sincronizar",
+  syncSaving: "sincronizando...",
+  syncError: "no se pudo sincronizar ahora (se reintentará después)",
+  conflictTitle: "datos más nuevos de otro dispositivo",
+  conflictBody:
+    "el servidor tiene movimientos más nuevos, guardados desde otro dispositivo. ¿cargarlos (reemplaza los de este dispositivo) o mantener los de aquí?",
+  conflictLoad: "cargar del servidor",
+  conflictKeep: "mantener los míos",
+  stoicDescription:
+    "con la cuenta STOIC, tus movimientos se sincronizan entre dispositivos (data.json en la carpeta cash-commit de tu cuenta). sin sesión, todo funciona solo en este dispositivo.",
+  categories: {
+    salary: "salario",
+    food: "comida",
+    transport: "transporte",
+    housing: "vivienda",
+    health: "salud",
+    leisure: "ocio",
+    shopping: "compras",
+    other: "otro",
+  },
+};
+
+const de: Strings = {
+  subtitle: "committe jede Transaktion",
+  menu: "Menü",
+  close: "schließen",
+  currentBalance: "aktueller Saldo",
+  monthBalance: "Monatssaldo",
+  previousMonth: "vorheriger Monat",
+  nextMonth: "nächster Monat",
+  chartTitle: "letzte 6 Monate",
+  byCategory: "nach Kategorie",
+  monthTransactions: "Transaktionen dieses Monats",
+  emptyMonth: "keine Transaktionen in diesem Monat.",
+  monthIn: "Einnahmen",
+  monthOut: "Ausgaben",
+  recent: "letzte Transaktionen",
+  empty: "noch keine Transaktionen. tippe auf +, um die erste zu committen.",
+  newTransaction: "neue Transaktion",
+  amount: "Betrag",
+  amountPlaceholder: "0,00",
+  typeIn: "Einnahme",
+  typeOut: "Ausgabe",
+  description: "Beschreibung",
+  descriptionPlaceholder: "z. B. Markt, Gehalt...",
+  category: "Kategorie",
+  save: "committen",
+  cancel: "abbrechen",
+  invalidAmount: "gib einen gültigen Betrag über null ein.",
+  delete: "löschen",
+  theme: "Design",
+  themeLight: "hell",
+  themeDark: "dunkel",
+  language: "Sprache",
+  languageSystem: "Gerät",
+  chatUnread: "{count} ungelesene Nachrichten",
+  syncNow: "jetzt synchronisieren",
+  syncSignedOut: "nicht angemeldet: alles bleibt auf diesem Gerät",
+  syncSynced: "mit STOIC synchronisiert",
+  syncPending: "warten auf Synchronisierung",
+  syncSaving: "synchronisieren...",
+  syncError: "jetzt keine Synchronisierung möglich (später erneut)",
+  conflictTitle: "neuere Daten von einem anderen Gerät",
+  conflictBody:
+    "der Server hat neuere Transaktionen von einem anderen Gerät. laden (ersetzt die dieses Geräts) oder diese behalten?",
+  conflictLoad: "vom Server laden",
+  conflictKeep: "meine behalten",
+  stoicDescription:
+    "mit einem STOIC-Konto synchronisieren sich deine Transaktionen zwischen Geräten (data.json im Ordner cash-commit deines Kontos). ohne Anmeldung funktioniert alles nur auf diesem Gerät.",
+  categories: {
+    salary: "Gehalt",
+    food: "Essen",
+    transport: "Transport",
+    housing: "Wohnen",
+    health: "Gesundheit",
+    leisure: "Freizeit",
+    shopping: "Einkäufe",
+    other: "sonstiges",
+  },
+};
+
+const it: Strings = {
+  subtitle: "fai commit di ogni movimento",
+  menu: "menu",
+  close: "chiudi",
+  currentBalance: "saldo attuale",
+  monthBalance: "saldo del mese",
+  previousMonth: "mese precedente",
+  nextMonth: "mese successivo",
+  chartTitle: "ultimi 6 mesi",
+  byCategory: "per categoria",
+  monthTransactions: "movimenti del mese",
+  emptyMonth: "nessun movimento questo mese.",
+  monthIn: "entrate",
+  monthOut: "uscite",
+  recent: "movimenti recenti",
+  empty: "nessun movimento ancora. tocca + per fare commit del primo.",
+  newTransaction: "nuovo movimento",
+  amount: "importo",
+  amountPlaceholder: "0,00",
+  typeIn: "entrata",
+  typeOut: "uscita",
+  description: "descrizione",
+  descriptionPlaceholder: "es.: mercato, stipendio...",
+  category: "categoria",
+  save: "commit",
+  cancel: "annulla",
+  invalidAmount: "inserisci un importo valido, maggiore di zero.",
+  delete: "elimina",
+  theme: "tema",
+  themeLight: "chiaro",
+  themeDark: "scuro",
+  language: "lingua",
+  languageSystem: "dispositivo",
+  chatUnread: "{count} messaggi non letti",
+  syncNow: "sincronizza ora",
+  syncSignedOut: "senza accesso: tutto resta solo su questo dispositivo",
+  syncSynced: "sincronizzato con STOIC",
+  syncPending: "in attesa di sincronizzazione",
+  syncSaving: "sincronizzazione...",
+  syncError: "impossibile sincronizzare ora (riproverà dopo)",
+  conflictTitle: "dati più nuovi da un altro dispositivo",
+  conflictBody:
+    "il server ha movimenti più nuovi, salvati da un altro dispositivo. caricarli (sostituisce quelli di questo dispositivo) o tenere questi?",
+  conflictLoad: "carica dal server",
+  conflictKeep: "tieni i miei",
+  stoicDescription:
+    "con l'account STOIC, i tuoi movimenti si sincronizzano tra dispositivi (data.json nella cartella cash-commit del tuo account). senza accesso, tutto funziona solo su questo dispositivo.",
+  categories: {
+    salary: "stipendio",
+    food: "cibo",
+    transport: "trasporti",
+    housing: "casa",
+    health: "salute",
+    leisure: "tempo libero",
+    shopping: "acquisti",
+    other: "altro",
+  },
+};
+
+const ja: Strings = {
+  subtitle: "すべての取引をコミット",
+  menu: "メニュー",
+  close: "閉じる",
+  currentBalance: "現在の残高",
+  monthBalance: "今月の残高",
+  previousMonth: "前月",
+  nextMonth: "翌月",
+  chartTitle: "過去6か月",
+  byCategory: "カテゴリ別",
+  monthTransactions: "今月の取引",
+  emptyMonth: "今月の取引はありません。",
+  monthIn: "収入",
+  monthOut: "支出",
+  recent: "最近の取引",
+  empty: "まだ取引がありません。+をタップして最初のものをコミットしてください。",
+  newTransaction: "新しい取引",
+  amount: "金額",
+  amountPlaceholder: "0.00",
+  typeIn: "収入",
+  typeOut: "支出",
+  description: "説明",
+  descriptionPlaceholder: "例：市場、給料...",
+  category: "カテゴリ",
+  save: "コミット",
+  cancel: "キャンセル",
+  invalidAmount: "0より大きい有効な金額を入力してください。",
+  delete: "削除",
+  theme: "テーマ",
+  themeLight: "ライト",
+  themeDark: "ダーク",
+  language: "言語",
+  languageSystem: "デバイス",
+  chatUnread: "未読メッセージ{count}件",
+  syncNow: "今すぐ同期",
+  syncSignedOut: "ログアウト中：すべてこのデバイスのみ",
+  syncSynced: "STOICと同期済み",
+  syncPending: "同期待ち",
+  syncSaving: "同期中...",
+  syncError: "今は同期できません（後で再試行します）",
+  conflictTitle: "別のデバイスに新しいデータがあります",
+  conflictBody:
+    "サーバーには別のデバイスから保存された新しい取引があります。読み込みますか（このデバイスのものを置き換えます）、それともこちらを保持しますか？",
+  conflictLoad: "サーバーから読み込む",
+  conflictKeep: "自分のものを保持",
+  stoicDescription:
+    "STOICアカウントを使うと、取引がデバイス間で同期されます（アカウントのcash-commitフォルダのdata.json）。ログアウト時はこのデバイスのみで動作します。",
+  categories: {
+    salary: "給料",
+    food: "食事",
+    transport: "交通",
+    housing: "住居",
+    health: "健康",
+    leisure: "レジャー",
+    shopping: "買い物",
+    other: "その他",
+  },
+};
+
+const he: Strings = {
+  subtitle: "עשה קומיט לכל תנועה",
+  menu: "תפריט",
+  close: "סגור",
+  currentBalance: "יתרה נוכחית",
+  monthBalance: "יתרת החודש",
+  previousMonth: "חודש קודם",
+  nextMonth: "חודש הבא",
+  chartTitle: "6 החודשים האחרונים",
+  byCategory: "לפי קטגוריה",
+  monthTransactions: "תנועות החודש",
+  emptyMonth: "אין תנועות החודש.",
+  monthIn: "הכנסות",
+  monthOut: "הוצאות",
+  recent: "תנועות אחרונות",
+  empty: "אין תנועות עדיין. הקש על + כדי לעשות קומיט לראשונה.",
+  newTransaction: "תנועה חדשה",
+  amount: "סכום",
+  amountPlaceholder: "0.00",
+  typeIn: "הכנסה",
+  typeOut: "הוצאה",
+  description: "תיאור",
+  descriptionPlaceholder: "למשל: שוק, משכורת...",
+  category: "קטגוריה",
+  save: "קומיט",
+  cancel: "ביטול",
+  invalidAmount: "הזן סכום תקין, גדול מאפס.",
+  delete: "מחק",
+  theme: "ערכת נושא",
+  themeLight: "בהיר",
+  themeDark: "כהה",
+  language: "שפה",
+  languageSystem: "מכשיר",
+  chatUnread: "{count} הודעות שלא נקראו",
+  syncNow: "סנכרן עכשיו",
+  syncSignedOut: "מנותק: הכול נשאר רק במכשיר הזה",
+  syncSynced: "מסונכרן עם STOIC",
+  syncPending: "ממתין לסנכרון",
+  syncSaving: "מסנכרן...",
+  syncError: "לא ניתן לסנכרן כעת (ינסה שוב אחר כך)",
+  conflictTitle: "נתונים חדשים יותר ממכשיר אחר",
+  conflictBody:
+    "בשרת יש תנועות חדשות יותר, שנשמרו ממכשיר אחר. לטעון אותן (מחליף את של המכשיר הזה) או לשמור את אלה?",
+  conflictLoad: "טען מהשרת",
+  conflictKeep: "שמור את שלי",
+  stoicDescription:
+    "עם חשבון STOIC, התנועות שלך מסתנכרנות בין מכשירים (data.json בתיקיית cash-commit של החשבון שלך). בלי התחברות, הכול עובד רק במכשיר הזה.",
+  categories: {
+    salary: "משכורת",
+    food: "אוכל",
+    transport: "תחבורה",
+    housing: "דיור",
+    health: "בריאות",
+    leisure: "פנאי",
+    shopping: "קניות",
+    other: "אחר",
+  },
+};
+
+export const STRINGS: Record<Language, Strings> = { pt, en, es, de, it, ja, he };
+
 function deviceLanguage(): Language {
   try {
     const locale =
       typeof navigator !== "undefined" && navigator.language
         ? navigator.language
         : Intl.DateTimeFormat().resolvedOptions().locale;
-    return locale.toLowerCase().startsWith("pt") ? "pt" : "en";
+    const base = locale.toLowerCase().split("-")[0] as Language;
+    return LANGUAGES.includes(base) ? base : "en";
   } catch {
     return "en";
   }
@@ -170,9 +473,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     AsyncStorage.getItem(PREF_KEY)
       .then((saved) => {
-        if (saved === "pt" || saved === "en" || saved === "system") {
+        if (
+          saved === "system" ||
+          (saved !== null && LANGUAGES.includes(saved as Language))
+        ) {
           // Preferencia salva vence a URL (system segue o aparelho).
-          setPreferenceState(saved);
+          setPreferenceState(saved as LanguagePreference);
           if (saved === "system") setSystemLanguage(deviceLanguage());
         } else {
           // Sem preferencia salva vale a pagina pre-renderizada
@@ -200,7 +506,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     () => ({
       language,
       preference,
-      t: language === "pt" ? pt : en,
+      t: STRINGS[language],
       setPreference: (pref) => {
         setPreferenceState(pref);
         setLangResolved(true);
