@@ -25,6 +25,9 @@ export default function Root({ children }: PropsWithChildren) {
           name="apple-mobile-web-app-status-bar-style"
           content="default"
         />
+                {/* Idioma salvo antes da pintura: sem isso o HTML nasce pt-BR e o
+            Chrome oferece traduzir pagina ja em portugues (lang divergente). */}
+        <script dangerouslySetInnerHTML={{ __html: langBoot }} />
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
         <link rel="manifest" href="/manifest.json" />
         <script dangerouslySetInnerHTML={{ __html: sw }} />
@@ -108,3 +111,8 @@ const themeBoot = `
   } catch (e) { /* modo privado etc.: o app aplica o tema ao carregar */ }
 })();
 `;
+
+// Idioma salvo antes da pintura (padrao CALC): o HTML nasce pt-BR e
+// este script ajusta <html lang> ao idioma escolhido/sistema antes de
+// pintar, para o Chrome nao oferecer traduzir pagina ja em portugues.
+const langBoot = `(function(){try{var saved=localStorage.getItem('@cash-commit/language_preference');if(saved==='pt')document.documentElement.lang='pt-BR';else if(saved==='en')document.documentElement.lang='en';else if(!navigator.language.toLowerCase().startsWith('pt'))document.documentElement.lang='en';}catch(e){}})();`;

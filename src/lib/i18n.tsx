@@ -1,6 +1,7 @@
 // PT/EN seguindo o aparelho, com troca manual salva no aparelho
 // (padrao dos outros apps: sistema por padrao, manual vence).
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
 import {
   createContext,
   useContext,
@@ -163,6 +164,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // Comeca em ingles (igual ao HTML estatico) e ajusta ao montar,
   // para nao brigar com a hidratacao da web.
   const [systemLanguage, setSystemLanguage] = useState<Language>("en");
+  const [langResolved, setLangResolved] = useState(false);
 
   useEffect(() => {
     setSystemLanguage(deviceLanguage());
@@ -172,11 +174,21 @@ export function I18nProvider({ children }: { children: ReactNode }) {
           setPreferenceState(saved);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLangResolved(true));
   }, []);
 
   const language: Language =
     preference === "system" ? systemLanguage : preference;
+
+  // Mantem <html lang> igual ao idioma do app na web: com lang divergente
+  // o Chrome oferece traduzir pagina ja no idioma do navegador. So apos
+  // resolver a preferencia salva, para nao desfazer o langBoot da pintura.
+  useEffect(() => {
+    if (langResolved && Platform.OS === "web" && typeof document !== "undefined") {
+      document.documentElement.lang = language === "pt" ? "pt-BR" : "en";
+    }
+  }, [language, langResolved]);
 
   const value = useMemo<I18nValue>(
     () => ({
@@ -185,6 +197,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       t: language === "pt" ? pt : en,
       setPreference: (pref) => {
         setPreferenceState(pref);
+        setLangResolved(true);
         AsyncStorage.setItem(PREF_KEY, pref).catch(() => {});
       },
     }),
