@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   deploy:
@@ -31,7 +32,7 @@ jobs:
       - name: Setup SSH
         run: |
           mkdir -p ~/.ssh
-          echo "${{ secrets.SERVER_SSH_KEY }}" > ~/.ssh/id_rsa
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_rsa
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H "${{ secrets.SERVER_IP }}" >> ~/.ssh/known_hosts
 
@@ -40,4 +41,4 @@ jobs:
       - name: Deploy via rsync
         run: |
           rsync -az --delete --chmod=D755,F644 \
-            dist/ "${{ secrets.SERVER_USER }}@${{ secrets.SERVER_IP }}:/var/www/CASH/"
+            dist/ "${{ secrets.DEPLOY_USER }}@${{ secrets.SERVER_IP }}:/var/www/CASH/"
