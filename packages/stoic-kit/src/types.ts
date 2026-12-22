@@ -128,6 +128,11 @@ export type UserSearchResult = FriendPerson & {
 export type AuthResponse = {
   token: string;
   user: StoicUser;
+  /** Sessao longa renovavel (sessionMode "refresh-v1"): acesso de
+   *  1h + refresh de 365 dias deslizante, rotacionado no uso. */
+  refreshToken?: string;
+  accessExpiresAt?: string | number | null;
+  refreshExpiresAt?: string | number | null;
 };
 
 // ----- Mensagens entre amigos aceitos (docs/MENSAGENS.md) -----

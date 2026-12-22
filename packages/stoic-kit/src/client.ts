@@ -9,6 +9,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import nacl from "tweetnacl";
 import { normalizeUserSearchResults } from "./friendSearchLogic";
+import {
+  accessAlreadyExpired,
+  classifyRenewalFailure,
+  decideSessionAction,
+  parseStoredSession,
+  refreshStorageKey,
+  SESSION_MODE,
+  sessionRecordFromPayload,
+  type SessionPayload,
+  type StoredSession,
+} from "./sessionLogic";
 
 // PRNG do tweetnacl: na web existe crypto.getRandomValues; no React
 // Native NAO existe fonte aleatoria padrao e gerar chave estoura
@@ -61,7 +72,14 @@ type ApiError = {
 };
 
 /** Erro da API com o `code` estavel do servidor e o status HTTP. */
-export type StoicApiError = Error & { code?: string; status?: number };
+export type StoicApiError = Error & {
+  code?: string;
+  status?: number;
+  /** true quando a sessao morreu de vez (vencida/revogada) e ja foi
+   *  limpa neste aparelho: a tela volta a pedir o arquivo de chave.
+   *  Falha passageira de renovacao NAO marca isto nem limpa nada. */
+  sessionDead?: boolean;
+};
 
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = "";
@@ -104,19 +122,48 @@ export function sanitizeUsername(value: string): string {
   return value.replace(/[^a-zA-Z0-9_]/g, "").slice(0, 30);
 }
 
+// Single-flight da renovacao por chave de refresh, compartilhado
+// entre instancias do cliente neste mesmo JS: chamadas paralelas
+// (perfil + amigos + sync) dividem UMA rotacao, nunca reusam um
+// refresh ja rotacionado. Apps diferentes tem chaves diferentes.
+const renewalFlights = new Map<
+  string,
+  { forToken: string; promise: Promise<RenewOutcome> }
+>();
+// Servidor antigo sem endpoint de sessao: nao martelar a cada
+// chamada; lembra para qual token/refresh ja deu 404.
+const renewalUnsupported = new Map<string, string>();
+// Falha passageira (rede/5xx): espera um pouco antes de tentar de
+// novo nas chamadas seguintes, para nao martelar o endpoint.
+const renewalBackoffUntil = new Map<string, number>();
+
+type RenewOutcome =
+  | { kind: "renewed"; token: string }
+  | { kind: "dead" }
+  | { kind: "unsupported"; token: string }
+  | { kind: "transient"; token: string };
+
 export function createStoicClient(input: StoicConfigInput) {
   const config: StoicConfig = resolveStoicConfig(input);
   const keys = config.storageKeys;
+  const refreshKey = refreshStorageKey(keys.token);
 
-  async function request<T>(
+  function apiError(status: number, data: ApiError): StoicApiError {
+    const error = new Error(
+      data.error || data.message || `Request failed (${status})`,
+    ) as StoicApiError;
+    error.code = data.code;
+    error.status = status;
+    return error;
+  }
+
+  /** Chamada crua, sem renovacao (a renovacao usa esta para nao
+   *  recursar). Erro de rede propaga como veio do fetch. */
+  async function rawRequest<T>(
     path: string,
-    options: RequestInit = {},
-    authenticated = false,
+    options: RequestInit,
+    token: string | null,
   ): Promise<T> {
-    const token = authenticated
-      ? await AsyncStorage.getItem(keys.token)
-      : null;
-
     const response = await fetch(`${config.apiUrl}${path}`, {
       ...options,
       headers: {
@@ -125,26 +172,281 @@ export function createStoicClient(input: StoicConfigInput) {
         ...options.headers,
       },
     });
-
     const data = (await response.json().catch(() => ({}))) as T & ApiError;
-
-    if (!response.ok) {
-      const error = new Error(
-        data.error || data.message || `Request failed (${response.status})`,
-      ) as StoicApiError;
-      error.code = data.code;
-      error.status = response.status;
-      throw error;
-    }
-
+    if (!response.ok) throw apiError(response.status, data);
     return data;
   }
 
-  async function saveSession(token: string, username: string): Promise<void> {
-    await AsyncStorage.multiSet([
-      [keys.token, token],
-      [keys.username, username],
+  async function readSession(): Promise<{
+    token: string | null;
+    record: StoredSession | null;
+  }> {
+    const [[, token], [, raw]] = await AsyncStorage.multiGet([
+      keys.token,
+      refreshKey,
     ]);
+    return { token, record: parseStoredSession(raw) };
+  }
+
+  /** Guarda a sessao que o servidor devolveu (login, cadastro,
+   *  troca de chave, reset do cartao, refresh, upgrade). Sem
+   *  refreshToken na resposta (servidor antigo), apaga o registro
+   *  velho para nao renovar uma sessao que ja foi expulsa. */
+  async function saveAuthSession(
+    payload: SessionPayload,
+    username?: string,
+  ): Promise<void> {
+    if (!payload.token) return;
+    const pairs: [string, string][] = [[keys.token, payload.token]];
+    if (username) pairs.push([keys.username, username]);
+    const record = sessionRecordFromPayload(payload);
+    if (record) pairs.push([refreshKey, JSON.stringify(record)]);
+    await AsyncStorage.multiSet(pairs);
+    if (!record) await AsyncStorage.removeItem(refreshKey);
+    renewalUnsupported.delete(refreshKey);
+  }
+
+  async function clearSessionLocal(): Promise<void> {
+    await AsyncStorage.multiRemove([keys.token, keys.username, refreshKey]);
+    renewalUnsupported.delete(refreshKey);
+  }
+
+  /** Limpa so se a sessao guardada ainda for a que morreu (login
+   *  novo no meio do caminho nao pode ser apagado). */
+  async function clearSessionIfCurrent(token: string): Promise<void> {
+    const current = await AsyncStorage.getItem(keys.token).catch(() => null);
+    if (current === token) await clearSessionLocal();
+  }
+
+  function renewalUnavailableError(): StoicApiError {
+    const error = new Error(
+      "Sessao nao renovada agora. Tente de novo daqui a pouco.",
+    ) as StoicApiError;
+    error.code = "session_renewal_unavailable";
+    error.status = 503;
+    return error;
+  }
+
+  async function performRenewal(
+    tokenAtStart: string,
+  ): Promise<RenewOutcome> {
+    // Relê dentro do voo: outra instancia/aba pode ter rotacionado.
+    const { token, record } = await readSession();
+    if (!token) return { kind: "dead" };
+    if (token !== tokenAtStart) return { kind: "renewed", token };
+    const unsupportedMark = record?.refreshToken ?? token;
+    if (renewalUnsupported.get(refreshKey) === unsupportedMark) {
+      return { kind: "unsupported", token };
+    }
+    let payload: SessionPayload;
+    try {
+      payload = record
+        ? await rawRequest<SessionPayload>(
+            "/auth/session/refresh",
+            {
+              method: "POST",
+              body: JSON.stringify({ refreshToken: record.refreshToken }),
+            },
+            null,
+          )
+        : await rawRequest<SessionPayload>(
+            "/auth/session/upgrade",
+            {
+              method: "POST",
+              body: JSON.stringify({ sessionMode: SESSION_MODE }),
+            },
+            token,
+          );
+    } catch (err) {
+      const failure = classifyRenewalFailure(
+        (err as StoicApiError)?.status ?? null,
+      );
+      if (failure === "dead") {
+        await clearSessionIfCurrent(token);
+        return { kind: "dead" };
+      }
+      if (failure === "unsupported") {
+        renewalUnsupported.set(refreshKey, unsupportedMark);
+        return { kind: "unsupported", token };
+      }
+      renewalBackoffUntil.set(refreshKey, Date.now() + 30000);
+      return { kind: "transient", token };
+    }
+    if (!payload.token) return { kind: "transient", token };
+    // So grava se a sessao ainda for a mesma: logout/login no meio
+    // do voo nao pode ser ressuscitado nem sobrescrito.
+    const now = await readSession();
+    if (!now.token) return { kind: "dead" };
+    if (now.token !== tokenAtStart) return { kind: "renewed", token: now.token };
+    if (record && now.record?.refreshToken !== record.refreshToken) {
+      return { kind: "renewed", token: now.token };
+    }
+    renewalBackoffUntil.delete(refreshKey);
+    await saveAuthSession(payload);
+    return { kind: "renewed", token: payload.token };
+  }
+
+  /** Token de acesso fresco para a proxima chamada: renova antes de
+   *  vencer, migra sessao legada valida (upgrade) e, com force,
+   *  renova depois de um 401. Sessao vencida/revogada limpa o
+   *  aparelho e devolve null (a tela pede a chave de novo); falha
+   *  passageira (rede/5xx) mantem a sessao e, se o acesso ja venceu,
+   *  lanca erro 503 em vez de fingir que deslogou. */
+  async function ensureFreshToken(options?: {
+    force?: boolean;
+    staleToken?: string;
+  }): Promise<string | null> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const { token, record } = await readSession();
+      if (!token) {
+        // Refresh orfao (logout por versao antiga do app): sem
+        // token de acesso nao ha sessao para ressuscitar.
+        if (record) await AsyncStorage.removeItem(refreshKey).catch(() => {});
+        return null;
+      }
+      if (options?.staleToken && token !== options.staleToken) return token;
+      const action = decideSessionAction({
+        hasToken: true,
+        record,
+        now: Date.now(),
+        force: options?.force,
+      });
+      if (action === "ok" || action === "none") return token;
+      if (
+        !options?.force &&
+        !accessAlreadyExpired(record, Date.now()) &&
+        Date.now() < (renewalBackoffUntil.get(refreshKey) ?? 0)
+      ) {
+        return token;
+      }
+      let flight = renewalFlights.get(refreshKey);
+      if (flight && flight.forToken !== token) {
+        // Renovacao de outra sessao (login no meio): espera e relê.
+        await flight.promise.catch(() => null);
+        continue;
+      }
+      if (!flight) {
+        const promise = (async () => {
+          // Na web, navigator.locks serializa entre abas do mesmo
+          // app; no nativo o single-flight acima ja basta.
+          const locks = (
+            globalThis as {
+              navigator?: {
+                locks?: {
+                  request: (
+                    name: string,
+                    fn: () => Promise<RenewOutcome>,
+                  ) => Promise<RenewOutcome>;
+                };
+              };
+            }
+          ).navigator?.locks;
+          if (locks) {
+            try {
+              return await locks.request(refreshKey, () =>
+                performRenewal(token),
+              );
+            } catch {
+              return performRenewal(token);
+            }
+          }
+          return performRenewal(token);
+        })().finally(() => {
+          if (renewalFlights.get(refreshKey)?.promise === promise) {
+            renewalFlights.delete(refreshKey);
+          }
+        });
+        flight = { forToken: token, promise };
+        renewalFlights.set(refreshKey, flight);
+      }
+      const outcome = await flight.promise;
+      if (outcome.kind === "renewed") return outcome.token;
+      if (outcome.kind === "dead") return null;
+      if (outcome.kind === "unsupported") {
+        // Servidor antigo: segue com o token que tem. Mas se foi um
+        // 401 que forcou, esse token legado ja foi recusado: limpa.
+        if (options?.force) {
+          await clearSessionIfCurrent(token);
+          return null;
+        }
+        return token;
+      }
+      // Passageiro: se o acesso ainda vale, segue com ele; se ja
+      // venceu (ou um 401 forcou), avisa indisponivel sem deslogar.
+      if (options?.force || accessAlreadyExpired(record, Date.now())) {
+        throw renewalUnavailableError();
+      }
+      return token;
+    }
+    const { token } = await readSession();
+    return token;
+  }
+
+  async function request<T>(
+    path: string,
+    options: RequestInit = {},
+    authenticated = false,
+  ): Promise<T> {
+    if (!authenticated) return rawRequest<T>(path, options, null);
+    const token = await ensureFreshToken();
+    try {
+      return await rawRequest<T>(path, options, token);
+    } catch (err) {
+      if ((err as StoicApiError)?.status !== 401 || !token) throw err;
+      const renewed = await ensureFreshToken({
+        force: true,
+        staleToken: token,
+      });
+      if (!renewed) {
+        (err as StoicApiError).sessionDead = true;
+        throw err;
+      }
+      if (renewed === token) throw err;
+      try {
+        return await rawRequest<T>(path, options, renewed);
+      } catch (retryErr) {
+        if ((retryErr as StoicApiError)?.status === 401) {
+          // Token recem-renovado recusado: sessao revogada.
+          await clearSessionIfCurrent(renewed);
+          (retryErr as StoicApiError).sessionDead = true;
+        }
+        throw retryErr;
+      }
+    }
+  }
+
+  /** fetch autenticado para binario/upload/download: token fresco
+   *  antes e, num 401, renova e repete uma vez (corpo reusavel:
+   *  FormData/Blob/texto; stream nao repete). */
+  async function fetchWithAuth(
+    url: string,
+    init: RequestInit = {},
+  ): Promise<Response> {
+    const reusable =
+      init.body === undefined ||
+      init.body === null ||
+      typeof init.body === "string" ||
+      (typeof FormData !== "undefined" && init.body instanceof FormData) ||
+      (typeof Blob !== "undefined" && init.body instanceof Blob) ||
+      init.body instanceof URLSearchParams ||
+      init.body instanceof ArrayBuffer ||
+      init.body instanceof Uint8Array;
+    const send = (token: string | null) =>
+      fetch(url, {
+        ...init,
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...init.headers,
+        },
+      });
+    const token = await ensureFreshToken();
+    const response = await send(token);
+    if (response.status !== 401 || !token || !reusable) return response;
+    const renewed = await ensureFreshToken({ force: true, staleToken: token });
+    if (!renewed || renewed === token) return response;
+    const retry = await send(renewed);
+    if (retry.status === 401) await clearSessionIfCurrent(renewed);
+    return retry;
   }
 
   async function sendWithRetry(
@@ -177,8 +479,13 @@ export function createStoicClient(input: StoicConfigInput) {
 
   const client = {
     config,
-    /** Chamada crua à API (ex.: sync próprio do app), já com o token. */
+    /** Chamada crua à API (ex.: sync próprio do app), já com o token
+     *  (renova a sessao longa antes / num 401, uma vez). */
     request,
+
+    /** fetch autenticado (binario/upload/download) com token fresco
+     *  e uma repeticao apos renovar num 401. */
+    fetchWithAuth,
 
     /** Sync JSON generico deste app: stoic.data<T>({ getData }) devolve
      *  save/load/flush com debounce e conflito avisado. Ver data.ts. */
@@ -186,8 +493,16 @@ export function createStoicClient(input: StoicConfigInput) {
       return createStoicData<T>(client, options);
     },
 
+    /** Token guardado, sem renovar (so para saber se ha sessao). */
     async getToken(): Promise<string | null> {
       return AsyncStorage.getItem(keys.token);
+    },
+
+    /** Token de acesso fresco (renova/migra se precisar); null =
+     *  sem sessao ou sessao morta ja limpa. Use antes de montar
+     *  header/URL por conta propria (upload, download, imagem). */
+    async getFreshToken(): Promise<string | null> {
+      return ensureFreshToken();
     },
 
     async getUsername(): Promise<string | null> {
@@ -195,7 +510,7 @@ export function createStoicClient(input: StoicConfigInput) {
     },
 
     async authHeaders(): Promise<Record<string, string>> {
-      const token = await AsyncStorage.getItem(keys.token);
+      const token = await ensureFreshToken();
       return token ? { Authorization: `Bearer ${token}` } : {};
     },
 
@@ -214,10 +529,14 @@ export function createStoicClient(input: StoicConfigInput) {
       const keyFile = generateKeyFile(username);
       const result = await request<AuthResponse>("/auth/key/register", {
         method: "POST",
-        body: JSON.stringify({ username, publicKey: keyFile.publicKey }),
+        body: JSON.stringify({
+          username,
+          publicKey: keyFile.publicKey,
+          sessionMode: SESSION_MODE,
+        }),
       });
       if (!result.token) throw new Error("Resposta sem token de autenticacao.");
-      await saveSession(result.token, result.user.username);
+      await saveAuthSession(result, result.user.username);
       return { keyFile, user: result.user };
     },
 
@@ -242,10 +561,11 @@ export function createStoicClient(input: StoicConfigInput) {
         body: JSON.stringify({
           username: keyFile.username,
           signature: toBase64(signature),
+          sessionMode: SESSION_MODE,
         }),
       });
       if (!result.token) throw new Error("Resposta sem token de autenticacao.");
-      await saveSession(result.token, result.user.username);
+      await saveAuthSession(result, result.user.username);
       return result.user;
     },
 
@@ -272,8 +592,36 @@ export function createStoicClient(input: StoicConfigInput) {
       return result.legal;
     },
 
+    /** Sair revoga a sessao longa no servidor (best-effort: sem
+     *  rede, limpa o aparelho do mesmo jeito) e apaga a sessao
+     *  local. So este aparelho sai; outros aparelhos seguem. */
     async logout(): Promise<void> {
-      await AsyncStorage.multiRemove([keys.token, keys.username]);
+      // Se uma renovacao esta em voo, espera ela gravar para
+      // revogar o refresh NOVO, nao o ja rotacionado.
+      const flight = renewalFlights.get(refreshKey);
+      if (flight) await flight.promise.catch(() => null);
+      const { record } = await readSession();
+      await clearSessionLocal();
+      if (!record) return;
+      try {
+        const controller =
+          typeof AbortController !== "undefined"
+            ? new AbortController()
+            : null;
+        const timer = controller
+          ? setTimeout(() => controller.abort(), 5000)
+          : null;
+        try {
+          await fetch(`${config.apiUrl}/auth/session/logout`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ refreshToken: record.refreshToken }),
+            ...(controller ? { signal: controller.signal } : {}),
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      } catch { /* best-effort: sessao local ja saiu */ }
     },
 
     /** Exclui a propria conta e os dados (imediato e irreversivel).
@@ -315,7 +663,7 @@ export function createStoicClient(input: StoicConfigInput) {
         },
         true,
       );
-      await AsyncStorage.multiRemove([keys.token, keys.username]);
+      await clearSessionLocal();
       return result;
     },
 
@@ -345,16 +693,18 @@ export function createStoicClient(input: StoicConfigInput) {
         `stoic-card-reset:${challenge}`);
       const signature = nacl.sign.detached(
         message, fromBase64(keyFile.secretKey));
-      const result = await request<{ token?: string }>(
+      const result = await request<SessionPayload>(
         "/wallet/card/reset", {
           method: "POST",
-          body: JSON.stringify({ pin, signature: toBase64(signature) }),
+          body: JSON.stringify({
+            pin,
+            signature: toBase64(signature),
+            sessionMode: SESSION_MODE,
+          }),
         }, true);
-      // O servidor expulsa sessoes antigas e devolve token novo
-      // para esta sessao continuar logada.
-      if (result.token) {
-        await AsyncStorage.setItem(keys.token, result.token);
-      }
+      // O servidor expulsa sessoes antigas e devolve sessao nova
+      // (acesso + refresh) para este aparelho continuar logado.
+      if (result.token) await saveAuthSession(result);
     },
 
     // ----- Perfil (nome de exibição + foto, guardados na conta) -----
@@ -391,9 +741,13 @@ export function createStoicClient(input: StoicConfigInput) {
      *  header Authorization na imagem (que na web nem funciona).
      *  Devolve null sem login, sem foto ou se a API nao responder. */
     async getAvatarDataUri(): Promise<string | null> {
-      const headers = await client.authHeaders();
-      if (!headers.Authorization) return null;
-      const response = await fetch(client.avatarUrl(), { headers });
+      let response: Response;
+      try {
+        if (!(await client.getToken())) return null;
+        response = await fetchWithAuth(client.avatarUrl());
+      } catch {
+        return null;
+      }
       if (!response.ok) return null;
       const mime =
         response.headers.get("content-type")?.split(";")[0] || "image/jpeg";
@@ -417,7 +771,11 @@ export function createStoicClient(input: StoicConfigInput) {
       message: string;
       app?: string;
     }): Promise<FeedbackItem> {
-      const token = await AsyncStorage.getItem(keys.token).catch(() => null);
+      // Com sessao, manda token fresco; renovacao passageira nao
+      // trava o feedback (vai com o token guardado ou anonimo).
+      const token = await ensureFreshToken().catch(() =>
+        AsyncStorage.getItem(keys.token).catch(() => null),
+      );
       const result = await request<{ feedback: FeedbackItem }>("/feedback", {
         method: "POST",
         body: JSON.stringify({
@@ -589,13 +947,15 @@ export function createStoicClient(input: StoicConfigInput) {
       blob?: Blob;
       uri?: string;
     }): Promise<{ id: string; name: string; size: number }> {
-      const token = await AsyncStorage.getItem(keys.token);
-      if (!token) throw new Error("Sessao expirada. Entre de novo.");
-      const headers = { Authorization: `Bearer ${token}` };
+      if (!(await client.getToken())) {
+        throw new Error("Sessao expirada. Entre de novo.");
+      }
+      // fetchWithAuth em cada etapa: token fresco por pedaco, para
+      // upload longo nao morrer quando o acesso de 1h vencer.
       if (input.blob && input.blob.size > 16 * 1024 * 1024) {
-        const init = await fetch(`${config.apiUrl}/files/chunked/init`, {
+        const init = await fetchWithAuth(`${config.apiUrl}/files/chunked/init`, {
           method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             name: input.name, size: input.blob.size,
             mimeType: input.mimeType || input.blob.type || "application/octet-stream",
@@ -606,19 +966,19 @@ export function createStoicClient(input: StoicConfigInput) {
         const { uploadId } = (await init.json()) as { uploadId: string };
         const chunk = 8 * 1024 * 1024;
         for (let offset = 0; offset < input.blob.size; offset += chunk) {
-          const part = await fetch(
+          const part = await fetchWithAuth(
             `${config.apiUrl}/files/chunked/${uploadId}?offset=${offset}`,
             {
               method: "PUT",
-              headers: { ...headers, "Content-Type": "application/octet-stream" },
+              headers: { "Content-Type": "application/octet-stream" },
               body: input.blob.slice(offset, offset + chunk),
             },
           );
           if (!part.ok) throw new Error(`Falha no envio (${part.status}).`);
         }
-        const done = await fetch(
+        const done = await fetchWithAuth(
           `${config.apiUrl}/files/chunked/${uploadId}/complete`,
-          { method: "POST", headers },
+          { method: "POST" },
         );
         if (!done.ok) throw new Error(`Falha no envio (${done.status}).`);
         return done.json();
@@ -634,8 +994,8 @@ export function createStoicClient(input: StoicConfigInput) {
       } else {
         throw new Error("Nenhum arquivo escolhido.");
       }
-      const response = await fetch(`${config.apiUrl}/files`, {
-        method: "POST", headers, body: form,
+      const response = await fetchWithAuth(`${config.apiUrl}/files`, {
+        method: "POST", body: form,
       });
       const data = (await response.json().catch(() => ({}))) as {
         id: string; name: string; size: number; error?: string;
@@ -646,10 +1006,8 @@ export function createStoicClient(input: StoicConfigInput) {
 
     /** Baixa o anexo de uma mensagem (participante da conversa). */
     async downloadMessageFile(messageId: number): Promise<Blob> {
-      const token = await AsyncStorage.getItem(keys.token);
-      const response = await fetch(
+      const response = await fetchWithAuth(
         `${config.apiUrl}/messages/file/${messageId}`,
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} },
       );
       if (!response.ok) throw new Error(`Falha ao baixar (${response.status}).`);
       return response.blob();

@@ -257,13 +257,11 @@ export function createStoicData<T>(
       )
       .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
       .slice(0, 10);
-    const headers = await client.authHeaders();
     let best: StoicDataEnvelope<T> | null = null;
     for (const file of candidates) {
       try {
-        const response = await fetch(
+        const response = await client.fetchWithAuth(
           `${client.config.apiUrl}/files/${encodeURIComponent(file.id)}/download`,
-          { headers },
         );
         if (!response.ok) continue;
         const envelope = parseStoicDataEnvelope<T>(await response.text());
@@ -304,7 +302,6 @@ export function createStoicData<T>(
     mime: string,
     content: string | Uint8Array,
   ): Promise<string> {
-    const headers = await client.authHeaders();
     const form = new FormData();
     let tempFile: File | null = null;
     if (Platform.OS === "web") {
@@ -326,9 +323,9 @@ export function createStoicData<T>(
       } as unknown as Blob);
     }
     try {
-      const response = await fetch(
+      const response = await client.fetchWithAuth(
         `${client.config.apiUrl}/files?app=${encodeURIComponent(appId)}`,
-        { method: "POST", headers, body: form },
+        { method: "POST", body: form },
       );
       const data = (await response.json().catch(() => ({}))) as {
         id?: string;
@@ -412,11 +409,9 @@ export function createStoicData<T>(
   ): Promise<Record<string, StoicDownloadedAsset | null>> {
     const result: Record<string, StoicDownloadedAsset | null> = {};
     for (const key of options.assetKeys ?? []) result[key] = null;
-    const headers = await client.authHeaders();
     for (const ref of envelope.assets ?? []) {
-      const response = await fetch(
+      const response = await client.fetchWithAuth(
         `${client.config.apiUrl}/files/${encodeURIComponent(ref.fileId)}/download`,
-        { headers },
       );
       if (!response.ok) {
         throw new Error(

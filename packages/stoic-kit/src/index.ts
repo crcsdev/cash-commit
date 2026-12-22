@@ -22,6 +22,12 @@ export {
 } from "./client";
 
 export { pickAnyFile, pickImageFile, pickKeyFile, saveKeyFile } from "./keyFile";
+export {
+  refreshStorageKey,
+  SESSION_MODE,
+  type SessionPayload,
+  type StoredSession,
+} from "./sessionLogic";
 
 export {
   StoicProvider,

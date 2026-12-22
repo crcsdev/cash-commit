@@ -174,7 +174,25 @@ export function StoicProvider({
         { profile: loaded, avatarUri: avatar },
       );
       if (profileRequest.current === request) setAccountCache(cache);
-    } catch {
+    } catch (err) {
+      // 401 com a sessao morta (refresh vencido/revogado): o cliente
+      // ja renovou se dava e limpou o aparelho se nao dava; aqui so
+      // a tela volta a pedir a chave (sem limpar, o app se achava
+      // logado para sempre e compra da STORE nao aparecia, garrafa
+      // SHAKER do Caio, 22/12/2026). Falha passageira de renovacao
+      // nao vira 401 nem desloga: a sessao longa continua guardada.
+      if ((err as { status?: number })?.status === 401 &&
+          profileRequest.current === request &&
+          !(await client.getToken().catch(() => null))) {
+        await clearAccountCache(client.config.appId).catch(() => {});
+        if (profileRequest.current !== request) return;
+        setUsername(null);
+        setProfile(null);
+        setAvatarUri(null);
+        setFriends([]);
+        setFriendRequests({ received: [], sent: [] });
+        setAccountCache(null);
+      }
       // API fora do ar: mantém o último perfil conhecido (ou null).
     }
   }, [client]);
