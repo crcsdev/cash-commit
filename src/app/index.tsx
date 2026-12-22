@@ -51,6 +51,8 @@ import {
   deleteAccount,
   deleteCategory,
   deleteMethod,
+  editTransaction,
+  editTransfer,
   isBuiltinCategoryId,
   isBuiltinWalletId,
   makeAccount,
@@ -63,6 +65,7 @@ import {
   moveWallet,
   formatMoney,
   makeTransaction,
+  mergeRevisionHistories,
   monthlySeries,
   monthTotals,
   parseAmountToCents,
@@ -93,7 +96,46 @@ import {
   type WalletId,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | null;
+type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | null;
+type EditingItem = { kind: "tx" | "transfer"; id: string } | null;
+
+// Data/hora locais em texto AAAA-MM-DD e HH:MM (fuso do aparelho).
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const localDateText = (d: Date) =>
+  `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const localTimeText = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+// Hora vazia = sem hora registrada: meio-dia local, neutro na ordenação do dia.
+function parseDateTimeText(
+  dateText: string,
+  timeText: string,
+): { iso: string; hasTime: boolean } | null {
+  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateText.trim());
+  if (!dm) return null;
+  const year = Number(dm[1]);
+  const month = Number(dm[2]);
+  const day = Number(dm[3]);
+  let hour = 12;
+  let minute = 0;
+  let hasTime = false;
+  const cleanTime = timeText.trim();
+  if (cleanTime) {
+    const tm = /^(\d{1,2}):(\d{2})$/.exec(cleanTime);
+    if (!tm) return null;
+    hour = Number(tm[1]);
+    minute = Number(tm[2]);
+    if (hour > 23 || minute > 59) return null;
+    hasTime = true;
+  }
+  const date = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return { iso: date.toISOString(), hasTime };
+}
 type CommitMode = TransactionType | "transfer";
 
 // Feedback de clique padrao da casa: hover simples com mouse e
@@ -162,6 +204,10 @@ export default function Index() {
   const [fromWallet, setFromWallet] = useState<string>("bank");
   const [toWallet, setToWallet] = useState<string>(DEFAULT_WALLET_ID);
   const [description, setDescription] = useState("");
+  const [dateText, setDateText] = useState(() => localDateText(new Date()));
+  const [timeText, setTimeText] = useState(() => localTimeText(new Date()));
+  const [editingItem, setEditingItem] = useState<EditingItem>(null);
+  const [historyItem, setHistoryItem] = useState<EditingItem>(null);
   const [category, setCategory] = useState<CategoryId>("other");
   const [formError, setFormError] = useState("");
   // Gerenciar categorias
@@ -601,24 +647,113 @@ export default function Index() {
     }
   };
 
+  const openNewCommit = () => {
+    const now = new Date();
+    setEditingItem(null);
+    setAmount("");
+    setDescription("");
+    setDateText(localDateText(now));
+    setTimeText(localTimeText(now));
+    setFormError("");
+    setModal("commit");
+  };
+
+  const openEditTransaction = (tx: Transaction) => {
+    setEditingItem({ kind: "tx", id: tx.id });
+    setAmount((tx.amountCents / 100).toFixed(2));
+    setType(tx.type);
+    setDescription(tx.description);
+    setCategory(tx.category);
+    setSelectedMethod(tx.methodId);
+    setSelectedAccount(tx.accountId);
+    const when = new Date(tx.createdAt);
+    setDateText(localDateText(when));
+    setTimeText(tx.hasTime ? localTimeText(when) : "");
+    setFormError("");
+    setModal("commit");
+  };
+
+  const openEditTransfer = (tr: Transfer) => {
+    setEditingItem({ kind: "transfer", id: tr.id });
+    setAmount((tr.amountCents / 100).toFixed(2));
+    setType("transfer");
+    setDescription(tr.description);
+    setFromWallet(tr.fromAccountId);
+    setToWallet(tr.toAccountId);
+    const when = new Date(tr.createdAt);
+    setDateText(localDateText(when));
+    setTimeText(tr.hasTime ? localTimeText(when) : "");
+    setFormError("");
+    setModal("commit");
+  };
+
   const handleCommit = () => {
     const amountCents = parseAmountToCents(amount);
     if (amountCents === null) {
       setFormError(t.invalidAmount);
       return;
     }
+    const when = parseDateTimeText(dateText, timeText);
+    if (!when) {
+      setFormError(t.invalidDate);
+      return;
+    }
     if (type === "transfer") {
       if (fromWallet === toWallet) { setFormError(t.sameAccount); return; }
-      const tr = makeTransfer({ amountCents, fromAccountId: fromWallet, toAccountId: toWallet, description });
-      applyData({ ...currentData(), transfers: [tr, ...transfersRef.current] });
+      if (editingItem?.kind === "transfer") {
+        const original = transfersRef.current.find((tr) => tr.id === editingItem.id);
+        applyData(editTransfer(currentData(), editingItem.id, {
+          amountCents,
+          fromAccountId: fromWallet,
+          fromAccountName: walletLabel(fromWallet),
+          toAccountId: toWallet,
+          toAccountName: walletLabel(toWallet),
+          description,
+          createdAt: when.iso,
+          hasTime: when.hasTime,
+        }, new Date(), {
+          fromAccountName: original ? walletLabel(original.fromAccountId) : null,
+          toAccountName: original ? walletLabel(original.toAccountId) : null,
+        }));
+      } else {
+        const tr = makeTransfer({ amountCents, fromAccountId: fromWallet, toAccountId: toWallet, description, now: new Date(when.iso), hasTime: when.hasTime });
+        applyData({ ...currentData(), transfers: [tr, ...transfersRef.current] });
+      }
     } else {
+      const original = editingItem?.kind === "tx"
+        ? transactionsRef.current.find((tx) => tx.id === editingItem.id)
+        : undefined;
       const method = activeMethods.find((m) => m.id === selectedMethod) ?? null;
-      const accountId = method?.accountId ?? (activeWallets.some((a) => a.id === selectedAccount) ? selectedAccount : activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
-      const tx = makeTransaction({ amountCents, type, description, category, accountId, methodId: method?.id ?? null, methodName: method ? methodLabel(method) : null });
-      applyTransactions([tx, ...transactionsRef.current]);
+      // Forma arquivada/excluída do lançamento original: mantém o registro.
+      const keepOriginalMethod = !method && original && selectedMethod !== null && original.methodId === selectedMethod;
+      const accountId = method?.accountId ?? (walletsList.some((a) => a.id === selectedAccount) ? selectedAccount : activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
+      const methodId = method?.id ?? (keepOriginalMethod ? original.methodId : null);
+      const methodName = method ? methodLabel(method) : keepOriginalMethod ? original.methodName : null;
+      if (original) {
+        applyData(editTransaction(currentData(), original.id, {
+          amountCents,
+          type,
+          description,
+          category,
+          categoryName: categoryLabel(category),
+          accountId,
+          accountName: walletLabel(accountId),
+          methodId,
+          methodName,
+          createdAt: when.iso,
+          hasTime: when.hasTime,
+        }, new Date(), {
+          categoryName: categoryLabel(original.category),
+          accountName: walletLabel(original.accountId),
+        }));
+      } else {
+        const tx = makeTransaction({ amountCents, type, description, category, accountId, methodId, methodName, now: new Date(when.iso), hasTime: when.hasTime });
+        applyTransactions([tx, ...transactionsRef.current]);
+      }
     }
     setAmount("");
     setDescription("");
+    setEditingItem(null);
     setFormError("");
     setModal(null);
   };
@@ -648,13 +783,21 @@ export default function Index() {
   const handleConflictLoad = async () => {
     const data = await stoicData.resolveConflict("remote");
     if (data) {
-      // Ja esta no servidor: so aplica local, sem subir de novo.
-      applyData(sanitizeCashData(data), false);
+      // Existência segue o servidor, mas revisões dos dois lados se
+      // unem e a edição mais nova vence; sobe de novo para o
+      // histórico mesclado não se perder no servidor.
+      const merged = mergeRevisionHistories(sanitizeCashData(data), currentData());
+      applyData(merged, true);
     }
   };
 
   const handleConflictKeep = async () => {
-    await stoicData.resolveConflict("local", currentData());
+    const remote = conflict?.remote.data as CashData | undefined;
+    const merged = remote
+      ? mergeRevisionHistories(currentData(), sanitizeCashData(remote))
+      : currentData();
+    applyData(merged, false);
+    await stoicData.resolveConflict("local", merged);
   };
 
   // Reset de outro aparelho vence: aplica sem perguntar, para os
@@ -672,6 +815,69 @@ export default function Index() {
       day: "2-digit",
       month: "2-digit",
     }).format(new Date(iso));
+
+  const formatTime = (iso: string) =>
+    new Intl.DateTimeFormat(HTML_LANG[language], {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+
+  // Data + hora do lançamento; sem hora registrada, marca clara.
+  const formatWhen = (iso: string, hasTime: boolean) =>
+    hasTime ? `${formatDate(iso)} ${formatTime(iso)}` : `${formatDate(iso)} · ${t.noTime}`;
+
+  const formatEditedAt = (iso: string) =>
+    new Intl.DateTimeFormat(HTML_LANG[language], {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+
+  // Linhas "campo: antes → depois" de uma revisão de lançamento.
+  const txRevisionLines = (revision: Transaction["revisions"][number]): string[] => {
+    const { before, after } = revision;
+    const lines: string[] = [];
+    if (before.amountCents !== after.amountCents)
+      lines.push(`${t.amount}: ${formatMoney(before.amountCents, language)} → ${formatMoney(after.amountCents, language)}`);
+    if (before.type !== after.type)
+      lines.push(`${before.type === "in" ? t.typeIn : t.typeOut} → ${after.type === "in" ? t.typeIn : t.typeOut}`);
+    if (before.description !== after.description)
+      lines.push(`${t.description}: ${before.description || "—"} → ${after.description || "—"}`);
+    if (before.category !== after.category)
+      lines.push(`${t.category}: ${before.categoryName ?? categoryLabel(before.category)} → ${after.categoryName ?? categoryLabel(after.category)}`);
+    if (before.methodId !== after.methodId || before.methodName !== after.methodName)
+      lines.push(`${t.wallet}: ${before.methodName ?? (before.methodId ? methodLabel(before.methodId) : "—")} → ${after.methodName ?? (after.methodId ? methodLabel(after.methodId) : "—")}`);
+    if (before.accountId !== after.accountId)
+      lines.push(`${t.account}: ${before.accountName ?? walletLabel(before.accountId)} → ${after.accountName ?? walletLabel(after.accountId)}`);
+    if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime)
+      lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
+    return lines;
+  };
+
+  const transferRevisionLines = (revision: Transfer["revisions"][number]): string[] => {
+    const { before, after } = revision;
+    const lines: string[] = [];
+    if (before.amountCents !== after.amountCents)
+      lines.push(`${t.amount}: ${formatMoney(before.amountCents, language)} → ${formatMoney(after.amountCents, language)}`);
+    if (before.fromAccountId !== after.fromAccountId)
+      lines.push(`${t.fromWallet}: ${before.fromAccountName ?? walletLabel(before.fromAccountId)} → ${after.fromAccountName ?? walletLabel(after.fromAccountId)}`);
+    if (before.toAccountId !== after.toAccountId)
+      lines.push(`${t.toWallet}: ${before.toAccountName ?? walletLabel(before.toAccountId)} → ${after.toAccountName ?? walletLabel(after.toAccountId)}`);
+    if (before.description !== after.description)
+      lines.push(`${t.description}: ${before.description || "—"} → ${after.description || "—"}`);
+    if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime)
+      lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
+    return lines;
+  };
+
+  const historyTx = historyItem?.kind === "tx"
+    ? transactions.find((tx) => tx.id === historyItem.id)
+    : undefined;
+  const historyTransfer = historyItem?.kind === "transfer"
+    ? transfers.find((tr) => tr.id === historyItem.id)
+    : undefined;
 
   const languageOptions: { id: LanguagePreference; label: string }[] = [
     { id: "system", label: t.languageSystem },
@@ -905,10 +1111,7 @@ accessibilityLabel={t.menu}
               (state as { hovered?: boolean }).hovered) &&
               styles.plusBtnPressed,
           ]}
-          onPress={() => {
-            setFormError("");
-            setModal("commit");
-          }}
+          onPress={openNewCommit}
           accessibilityLabel={t.newTransaction}
         >
           <Text style={styles.plusBtnText}>+</Text>
@@ -928,20 +1131,38 @@ accessibilityLabel={t.menu}
                   {item.tx.description || categoryLabel(item.tx.category)}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {categoryLabel(item.tx.category)}{item.tx.methodId ? ` · ${methodLabel(item.tx.methodId, item.tx.methodName)}` : ""} · {walletLabel(item.tx.accountId)} · {formatDate(item.tx.createdAt)}
+                  {categoryLabel(item.tx.category)}{item.tx.methodId ? ` · ${methodLabel(item.tx.methodId, item.tx.methodName)}` : ""} · {walletLabel(item.tx.accountId)} · {formatWhen(item.tx.createdAt, item.tx.hasTime)}{item.tx.revisions.length > 0 ? ` · ${t.edited}` : ""}
                 </Text>
               </View>
               <Text style={styles.txAmount}>
                 {item.tx.type === "in" ? "+" : "−"}{" "}
                 {formatMoney(item.tx.amountCents, language)}
               </Text>
-              <FeedbackPressable
-                onPress={() => handleDelete(item.tx.id)}
-                style={styles.deleteBtn}
-                accessibilityLabel={t.delete}
-              >
-                <Text style={styles.deleteBtnText}>[x]</Text>
-              </FeedbackPressable>
+              <View>
+                <FeedbackPressable
+                  onPress={() => openEditTransaction(item.tx)}
+                  style={styles.deleteBtn}
+                  accessibilityLabel={t.edit}
+                >
+                  <Text style={styles.deleteBtnText}>[ {t.edit} ]</Text>
+                </FeedbackPressable>
+                {item.tx.revisions.length > 0 ? (
+                  <FeedbackPressable
+                    onPress={() => { setHistoryItem({ kind: "tx", id: item.tx.id }); setModal("history"); }}
+                    style={styles.deleteBtn}
+                    accessibilityLabel={t.history}
+                  >
+                    <Text style={styles.deleteBtnText}>[ {t.history} ]</Text>
+                  </FeedbackPressable>
+                ) : null}
+                <FeedbackPressable
+                  onPress={() => handleDelete(item.tx.id)}
+                  style={styles.deleteBtn}
+                  accessibilityLabel={t.delete}
+                >
+                  <Text style={styles.deleteBtnText}>[x]</Text>
+                </FeedbackPressable>
+              </View>
             </View>
           ) : (
             <View key={item.id} style={styles.txRow}>
@@ -950,19 +1171,37 @@ accessibilityLabel={t.menu}
                   {item.tr.description || t.transfer}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {t.transfer}: {walletLabel(item.tr.fromAccountId)} → {walletLabel(item.tr.toAccountId)} · {formatDate(item.tr.createdAt)}
+                  {t.transfer}: {walletLabel(item.tr.fromAccountId)} → {walletLabel(item.tr.toAccountId)} · {formatWhen(item.tr.createdAt, item.tr.hasTime)}{item.tr.revisions.length > 0 ? ` · ${t.edited}` : ""}
                 </Text>
               </View>
               <Text style={styles.txAmount}>
                 {formatMoney(item.tr.amountCents, language)}
               </Text>
-              <FeedbackPressable
-                onPress={() => handleDeleteTransfer(item.tr.id)}
-                style={styles.deleteBtn}
-                accessibilityLabel={t.delete}
-              >
-                <Text style={styles.deleteBtnText}>[x]</Text>
-              </FeedbackPressable>
+              <View>
+                <FeedbackPressable
+                  onPress={() => openEditTransfer(item.tr)}
+                  style={styles.deleteBtn}
+                  accessibilityLabel={t.edit}
+                >
+                  <Text style={styles.deleteBtnText}>[ {t.edit} ]</Text>
+                </FeedbackPressable>
+                {item.tr.revisions.length > 0 ? (
+                  <FeedbackPressable
+                    onPress={() => { setHistoryItem({ kind: "transfer", id: item.tr.id }); setModal("history"); }}
+                    style={styles.deleteBtn}
+                    accessibilityLabel={t.history}
+                  >
+                    <Text style={styles.deleteBtnText}>[ {t.history} ]</Text>
+                  </FeedbackPressable>
+                ) : null}
+                <FeedbackPressable
+                  onPress={() => handleDeleteTransfer(item.tr.id)}
+                  style={styles.deleteBtn}
+                  accessibilityLabel={t.delete}
+                >
+                  <Text style={styles.deleteBtnText}>[x]</Text>
+                </FeedbackPressable>
+              </View>
             </View>
           ))
         )}
@@ -980,7 +1219,7 @@ accessibilityLabel={t.menu}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
           <ScrollView style={styles.sheet} keyboardShouldPersistTaps="handled">
-            <Text style={styles.sheetTitle}>{t.newTransaction}</Text>
+            <Text style={styles.sheetTitle}>{editingItem ? (editingItem.kind === "transfer" ? t.editTransfer : t.editTransaction) : t.newTransaction}</Text>
 
             <Text style={styles.label}>{t.amount}</Text>
             <TextInput
@@ -994,7 +1233,7 @@ accessibilityLabel={t.menu}
             />
 
             <View style={styles.row}>
-              {(["in", "out", "transfer"] as CommitMode[]).map((option) => (
+              {((editingItem?.kind === "tx" ? ["in", "out"] : editingItem?.kind === "transfer" ? ["transfer"] : ["in", "out", "transfer"]) as CommitMode[]).map((option) => (
                 <FeedbackPressable
                   key={option}
                   style={[
@@ -1024,11 +1263,54 @@ accessibilityLabel={t.menu}
               placeholderTextColor={colors.text}
             />
 
+            <View style={styles.row}>
+              <View style={styles.flexBtn}>
+                <Text style={styles.label}>{t.date}</Text>
+                {Platform.OS === "web" ? React.createElement("input", {
+                  type: "date",
+                  value: dateText,
+                  dir: "ltr",
+                  "aria-label": t.date,
+                  onChange: (event: { target: { value: string } }) => setDateText(event.target.value),
+                  style: { width: "100%", boxSizing: "border-box", fontFamily, fontSize: 16, padding: 10, color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+                }) : (
+                  <TextInput
+                    style={styles.input}
+                    value={dateText}
+                    onChangeText={setDateText}
+                    placeholder="AAAA-MM-DD"
+                    placeholderTextColor={colors.text}
+                    keyboardType="numbers-and-punctuation"
+                  />
+                )}
+              </View>
+              <View style={styles.flexBtn}>
+                <Text style={styles.label}>{t.time}</Text>
+                {Platform.OS === "web" ? React.createElement("input", {
+                  type: "time",
+                  value: timeText,
+                  dir: "ltr",
+                  "aria-label": t.time,
+                  onChange: (event: { target: { value: string } }) => setTimeText(event.target.value),
+                  style: { width: "100%", boxSizing: "border-box", fontFamily, fontSize: 16, padding: 10, color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+                }) : (
+                  <TextInput
+                    style={styles.input}
+                    value={timeText}
+                    onChangeText={setTimeText}
+                    placeholder="HH:MM"
+                    placeholderTextColor={colors.text}
+                    keyboardType="numbers-and-punctuation"
+                  />
+                )}
+              </View>
+            </View>
+
             {type === "transfer" ? (
               <>
                 <Text style={styles.label}>{t.fromWallet}</Text>
                 <View style={styles.chips}>
-                  {activeWallets.map((option) => (
+                  {walletsList.filter((a) => !a.archived || a.id === fromWallet || a.id === toWallet).map((option) => (
                     <FeedbackPressable key={option.id} style={[styles.chip, fromWallet === option.id && styles.btnPrimary]} onPress={() => setFromWallet(option.id)}>
                       <Text style={fromWallet === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
                     </FeedbackPressable>
@@ -1036,7 +1318,7 @@ accessibilityLabel={t.menu}
                 </View>
                 <Text style={styles.label}>{t.toWallet}</Text>
                 <View style={styles.chips}>
-                  {activeWallets.map((option) => (
+                  {walletsList.filter((a) => !a.archived || a.id === fromWallet || a.id === toWallet).map((option) => (
                     <FeedbackPressable key={option.id} style={[styles.chip, toWallet === option.id && styles.btnPrimary]} onPress={() => setToWallet(option.id)}>
                       <Text style={toWallet === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
                     </FeedbackPressable>
@@ -1047,11 +1329,16 @@ accessibilityLabel={t.menu}
               <>
                 <Text style={styles.label}>{t.wallet}</Text>
                 <View style={styles.chips}>
-                  {activeMethods.map((option) => (
+                  {methodsList.filter((m) => (!m.archived && activeWallets.some((a) => a.id === m.accountId)) || m.id === selectedMethod).map((option) => (
                     <FeedbackPressable key={option.id} style={[styles.chip, selectedMethod === option.id && styles.btnPrimary]} onPress={() => setSelectedMethod(option.id)}>
                       <Text style={selectedMethod === option.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(option)} → {walletLabel(option.accountId)}</Text>
                     </FeedbackPressable>
                   ))}
+                  {editingItem?.kind === "tx" && selectedMethod !== null && !methodsList.some((m) => m.id === selectedMethod) ? (
+                    <FeedbackPressable style={[styles.chip, styles.btnPrimary]} onPress={() => {}}>
+                      <Text style={styles.btnPrimaryText}>{methodLabel(selectedMethod, transactions.find((tx) => tx.id === editingItem.id)?.methodName)} → {walletLabel(selectedAccount)}</Text>
+                    </FeedbackPressable>
+                  ) : null}
                   {activeMethods.length === 0 ? activeWallets.map((option) => (
                     <FeedbackPressable key={option.id} style={[styles.chip, selectedAccount === option.id && styles.btnPrimary]} onPress={() => { setSelectedAccount(option.id); setSelectedMethod(null); }}>
                       <Text style={selectedAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
@@ -1091,17 +1378,59 @@ accessibilityLabel={t.menu}
                 style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
                 onPress={handleCommit}
               >
-                <Text style={styles.btnPrimaryText}>{t.save}</Text>
+                <Text style={styles.btnPrimaryText}>{editingItem ? t.saveChanges : t.save}</Text>
               </FeedbackPressable>
               <FeedbackPressable
                 style={[styles.btn, styles.flexBtn]}
-                onPress={() => setModal(null)}
+                onPress={() => { setEditingItem(null); setModal(null); }}
               >
                 <Text style={styles.btnText}>{t.cancel}</Text>
               </FeedbackPressable>
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Modal: histórico de edições ── */}
+      <Modal
+        visible={modal === "history"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <View style={styles.backdrop}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.editHistory}</Text>
+            <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+              {(historyTx?.revisions ?? []).map((revision, index) => (
+                <View key={`${revision.editedAt}-${index}`} style={styles.categoryManageRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
+                    {txRevisionLines(revision).map((line) => (
+                      <Text key={line} style={styles.txMeta}>{line}</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {(historyTransfer?.revisions ?? []).map((revision, index) => (
+                <View key={`${revision.editedAt}-${index}`} style={styles.categoryManageRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
+                    {transferRevisionLines(revision).map((line) => (
+                      <Text key={line} style={styles.txMeta}>{line}</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => { setHistoryItem(null); setModal(null); }}
+            >
+              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            </FeedbackPressable>
+          </View>
+        </View>
       </Modal>
 
       {/* ── Modal: gerenciar categorias ── */}

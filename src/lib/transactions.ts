@@ -47,8 +47,42 @@ export type Transaction = {
   methodName: string | null;
   /** Espelho legado da conta, para versão antiga do app não quebrar. */
   wallet: WalletId;
-  /** ISO 8601 do momento do commit. */
+  /** ISO 8601 do momento do commit (editável: é a data do lançamento). */
   createdAt: string;
+  /** ISO 8601 da última edição (ou da criação). Decide conflito de sync. */
+  updatedAt: string;
+  /**
+   * A hora em createdAt é a hora real do lançamento. Lançamento antigo
+   * sem hora registrada: false, createdAt fica em hora neutra (meio-dia
+   * local ao editar) e a tela mostra "sem hora", sem inventar horário.
+   */
+  hasTime: boolean;
+  /** Histórico de revisões: cada edição guarda antes e depois. */
+  revisions: TransactionRevision[];
+};
+
+/** Foto dos campos editáveis de um lançamento, para o histórico. */
+export type TransactionSnapshot = {
+  amountCents: number;
+  type: TransactionType;
+  description: string;
+  category: CategoryId;
+  /** Nome da categoria na época (categoria pode ser excluída depois). */
+  categoryName: string | null;
+  accountId: AccountId;
+  /** Nome da conta na época (conta pode ser excluída depois). */
+  accountName: string | null;
+  methodId: PaymentMethodId | null;
+  methodName: string | null;
+  createdAt: string;
+  hasTime: boolean;
+};
+
+export type TransactionRevision = {
+  /** ISO 8601 de quando a edição foi feita. */
+  editedAt: string;
+  before: TransactionSnapshot;
+  after: TransactionSnapshot;
 };
 
 export const WALLETS = ["cash", "bank", "pix", "card"] as const;
@@ -93,6 +127,29 @@ export type Transfer = {
   toWallet: WalletId;
   description: string;
   createdAt: string;
+  /** ISO 8601 da última edição (ou da criação). */
+  updatedAt: string;
+  /** Igual ao lançamento: false = sem hora registrada. */
+  hasTime: boolean;
+  /** Histórico de revisões, igual ao dos lançamentos. */
+  revisions: TransferRevision[];
+};
+
+export type TransferSnapshot = {
+  amountCents: number;
+  fromAccountId: AccountId;
+  fromAccountName: string | null;
+  toAccountId: AccountId;
+  toAccountName: string | null;
+  description: string;
+  createdAt: string;
+  hasTime: boolean;
+};
+
+export type TransferRevision = {
+  editedAt: string;
+  before: TransferSnapshot;
+  after: TransferSnapshot;
 };
 
 /** O que sobe para a conta STOIC como data.json (users/<id>/cash-commit/). */
@@ -400,11 +457,11 @@ export function resetCashData(now: Date = new Date()): NormalizedCashData {
     resetAt: now.toISOString(),
   };
 }
-export function makeTransfer(input: { amountCents: number; fromWallet?: WalletId; toWallet?: WalletId; fromAccountId?: AccountId; toAccountId?: AccountId; description?: string; now?: Date }): Transfer {
+export function makeTransfer(input: { amountCents: number; fromWallet?: WalletId; toWallet?: WalletId; fromAccountId?: AccountId; toAccountId?: AccountId; description?: string; now?: Date; hasTime?: boolean }): Transfer {
   const now = input.now ?? new Date();
   const from = input.fromAccountId ?? input.fromWallet ?? DEFAULT_ACCOUNT_ID;
   const to = input.toAccountId ?? input.toWallet ?? DEFAULT_ACCOUNT_ID;
-  return { id: `transfer-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, amountCents: Math.round(input.amountCents), fromAccountId: from, toAccountId: to, fromWallet: from, toWallet: to, description: (input.description ?? "").trim(), createdAt: now.toISOString() };
+  return { id: `transfer-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, amountCents: Math.round(input.amountCents), fromAccountId: from, toAccountId: to, fromWallet: from, toWallet: to, description: (input.description ?? "").trim(), createdAt: now.toISOString(), updatedAt: now.toISOString(), hasTime: input.hasTime ?? true, revisions: [] };
 }
 export function sanitizeTransfers(value: unknown, validAccountIds?: ReadonlySet<string>): Transfer[] {
   if (!Array.isArray(value)) return [];
@@ -421,7 +478,7 @@ export function sanitizeTransfers(value: unknown, validAccountIds?: ReadonlySet<
     const from = mapId(tr.fromAccountId ?? tr.fromWallet);
     const to = mapId(tr.toAccountId ?? tr.toWallet);
     if (typeof tr.id !== "string" || !tr.id || typeof tr.amountCents !== "number" || !Number.isFinite(tr.amountCents) || tr.amountCents <= 0 || !from || !to || from === to || typeof tr.createdAt !== "string" || Number.isNaN(Date.parse(tr.createdAt))) continue;
-    result.push({ id: tr.id, amountCents: Math.round(tr.amountCents), fromAccountId: from, toAccountId: to, fromWallet: from, toWallet: to, description: typeof tr.description === "string" ? tr.description : "", createdAt: tr.createdAt });
+    result.push({ id: tr.id, amountCents: Math.round(tr.amountCents), fromAccountId: from, toAccountId: to, fromWallet: from, toWallet: to, description: typeof tr.description === "string" ? tr.description : "", createdAt: tr.createdAt, updatedAt: cleanIso(tr.updatedAt) ?? tr.createdAt, hasTime: cleanHasTime(tr.hasTime, tr.createdAt), revisions: sanitizeTransferRevisions(tr.revisions) });
   }
   return result.sort((a,b)=>a.createdAt===b.createdAt?b.id.localeCompare(a.id):b.createdAt.localeCompare(a.createdAt));
 }
@@ -511,6 +568,7 @@ export function makeTransaction(input: {
   methodId?: PaymentMethodId | null;
   methodName?: string | null;
   now?: Date;
+  hasTime?: boolean;
 }): Transaction {
   const now = input.now ?? new Date();
   return {
@@ -526,6 +584,9 @@ export function makeTransaction(input: {
     methodName: input.methodName ?? null,
     wallet: input.accountId ?? input.wallet ?? DEFAULT_WALLET_ID,
     createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+    hasTime: input.hasTime ?? true,
+    revisions: [],
   };
 }
 
@@ -697,6 +758,9 @@ export function sanitizeTransactions(
       methodName: cleanName(tx.methodName) ?? (method && method.name ? method.name : null),
       wallet: accountId,
       createdAt: tx.createdAt,
+      updatedAt: cleanIso(tx.updatedAt) ?? tx.createdAt,
+      hasTime: cleanHasTime(tx.hasTime, tx.createdAt),
+      revisions: sanitizeTransactionRevisions(tx.revisions),
     });
   }
   return sortTransactions(result);
@@ -724,5 +788,372 @@ export function sanitizeCashData(value: unknown): NormalizedCashData {
     transfers: sanitizeTransfers(data.transfers, accountIds),
     transactions: sanitizeTransactions(data.transactions, new Set(categories.map((c) => c.id)), accounts, methods),
     resetAt: typeof data.resetAt === "string" && !Number.isNaN(Date.parse(data.resetAt)) ? data.resetAt : null,
+  };
+}
+
+/* ── Edição com registro: histórico de revisões ─────────────────────
+ * Editar um commit nunca apaga a versão anterior: cada edição grava
+ * uma revisão com antes e depois de todos os campos editáveis.
+ * O histórico viaja junto no data.json do sync STOIC e, em conflito
+ * entre aparelhos, as revisões dos dois lados são unidas e vale a
+ * versão editada por último (updatedAt), sem ressuscitar a antiga.
+ */
+
+/**
+ * Hora registrada? Campo novo manda; dado antigo sem o campo assume
+ * hora real do commit (createdAt era o momento de comitar), exceto
+ * meia-noite UTC cravada, marca típica de data sem hora.
+ */
+export function cleanHasTime(value: unknown, createdAt: string): boolean {
+  if (typeof value === "boolean") return value;
+  const date = new Date(createdAt);
+  return !(
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0
+  );
+}
+
+export function cleanIso(value: unknown): string | null {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value))
+    ? value
+    : null;
+}
+
+function cleanSnapshotName(value: unknown): string | null {
+  return typeof value === "string" && value.trim()
+    ? value.trim().slice(0, 80)
+    : null;
+}
+
+function sanitizeTransactionSnapshot(
+  value: unknown,
+): TransactionSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<TransactionSnapshot>;
+  if (
+    typeof raw.amountCents !== "number" ||
+    !Number.isFinite(raw.amountCents) ||
+    raw.amountCents <= 0 ||
+    (raw.type !== "in" && raw.type !== "out") ||
+    !cleanIso(raw.createdAt)
+  ) {
+    return null;
+  }
+  return {
+    amountCents: Math.round(raw.amountCents),
+    type: raw.type,
+    description: typeof raw.description === "string" ? raw.description : "",
+    category: isCategoryId(raw.category) ? raw.category : DEFAULT_CATEGORY_ID,
+    categoryName: cleanSnapshotName(raw.categoryName),
+    accountId: isWalletId(raw.accountId) ? raw.accountId : DEFAULT_ACCOUNT_ID,
+    accountName: cleanSnapshotName(raw.accountName),
+    methodId: isWalletId(raw.methodId) ? raw.methodId : null,
+    methodName: cleanSnapshotName(raw.methodName),
+    createdAt: raw.createdAt as string,
+    hasTime: cleanHasTime(raw.hasTime, raw.createdAt as string),
+  };
+}
+
+function sanitizeTransferSnapshot(value: unknown): TransferSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<TransferSnapshot>;
+  if (
+    typeof raw.amountCents !== "number" ||
+    !Number.isFinite(raw.amountCents) ||
+    raw.amountCents <= 0 ||
+    !isWalletId(raw.fromAccountId) ||
+    !isWalletId(raw.toAccountId) ||
+    !cleanIso(raw.createdAt)
+  ) {
+    return null;
+  }
+  return {
+    amountCents: Math.round(raw.amountCents),
+    fromAccountId: raw.fromAccountId,
+    fromAccountName: cleanSnapshotName(raw.fromAccountName),
+    toAccountId: raw.toAccountId,
+    toAccountName: cleanSnapshotName(raw.toAccountName),
+    description: typeof raw.description === "string" ? raw.description : "",
+    createdAt: raw.createdAt as string,
+    hasTime: cleanHasTime(raw.hasTime, raw.createdAt as string),
+  };
+}
+
+function sanitizeRevisions<T>(
+  value: unknown,
+  cleanSnapshot: (v: unknown) => T | null,
+): { editedAt: string; before: T; after: T }[] {
+  if (!Array.isArray(value)) return [];
+  const result: { editedAt: string; before: T; after: T }[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as { editedAt?: unknown; before?: unknown; after?: unknown };
+    const editedAt = cleanIso(raw.editedAt);
+    const before = cleanSnapshot(raw.before);
+    const after = cleanSnapshot(raw.after);
+    if (!editedAt || !before || !after) continue;
+    result.push({ editedAt, before, after });
+  }
+  // Ordem cronológica da edição; empate mantém a ordem gravada.
+  return result
+    .map((revision, index) => ({ revision, index }))
+    .sort((a, b) =>
+      a.revision.editedAt === b.revision.editedAt
+        ? a.index - b.index
+        : a.revision.editedAt.localeCompare(b.revision.editedAt),
+    )
+    .map(({ revision }) => revision)
+    .slice(-200);
+}
+
+export function sanitizeTransactionRevisions(
+  value: unknown,
+): TransactionRevision[] {
+  return sanitizeRevisions(value, sanitizeTransactionSnapshot);
+}
+
+export function sanitizeTransferRevisions(
+  value: unknown,
+): TransferRevision[] {
+  return sanitizeRevisions(value, sanitizeTransferSnapshot);
+}
+
+export function transactionSnapshot(
+  tx: Transaction,
+  names: { categoryName?: string | null; accountName?: string | null } = {},
+): TransactionSnapshot {
+  return {
+    amountCents: tx.amountCents,
+    type: tx.type,
+    description: tx.description,
+    category: tx.category,
+    categoryName: names.categoryName ?? null,
+    accountId: tx.accountId,
+    accountName: names.accountName ?? null,
+    methodId: tx.methodId,
+    methodName: tx.methodName,
+    createdAt: tx.createdAt,
+    hasTime: tx.hasTime,
+  };
+}
+
+export function transferSnapshot(
+  tr: Transfer,
+  names: {
+    fromAccountName?: string | null;
+    toAccountName?: string | null;
+  } = {},
+): TransferSnapshot {
+  return {
+    amountCents: tr.amountCents,
+    fromAccountId: tr.fromAccountId,
+    fromAccountName: names.fromAccountName ?? null,
+    toAccountId: tr.toAccountId,
+    toAccountName: names.toAccountName ?? null,
+    description: tr.description,
+    createdAt: tr.createdAt,
+    hasTime: tr.hasTime,
+  };
+}
+
+export type TransactionPatch = {
+  amountCents: number;
+  type: TransactionType;
+  description: string;
+  category: CategoryId;
+  categoryName?: string | null;
+  accountId: AccountId;
+  accountName?: string | null;
+  methodId: PaymentMethodId | null;
+  methodName: string | null;
+  createdAt: string;
+  hasTime: boolean;
+};
+
+/**
+ * Edita um lançamento gravando a revisão (antes/depois). Sem mudança
+ * nenhuma, devolve os dados intactos e nenhuma revisão nova nasce.
+ * `beforeNames` são os nomes exibidos hoje (categoria/conta), para o
+ * histórico continuar legível se forem excluídas depois.
+ */
+export function editTransaction(
+  data: NormalizedCashData,
+  id: string,
+  patch: TransactionPatch,
+  editedAt: Date = new Date(),
+  beforeNames: { categoryName?: string | null; accountName?: string | null } = {},
+): NormalizedCashData {
+  const current = data.transactions.find((tx) => tx.id === id);
+  if (!current) return data;
+  const before = transactionSnapshot(current, beforeNames);
+  const after: TransactionSnapshot = {
+    amountCents: Math.round(patch.amountCents),
+    type: patch.type,
+    description: patch.description.trim(),
+    category: patch.category,
+    categoryName: patch.categoryName ?? null,
+    accountId: patch.accountId,
+    accountName: patch.accountName ?? null,
+    methodId: patch.methodId,
+    methodName: patch.methodName,
+    createdAt: patch.createdAt,
+    hasTime: patch.hasTime,
+  };
+  const changed =
+    before.amountCents !== after.amountCents ||
+    before.type !== after.type ||
+    before.description !== after.description ||
+    before.category !== after.category ||
+    before.accountId !== after.accountId ||
+    before.methodId !== after.methodId ||
+    before.createdAt !== after.createdAt ||
+    before.hasTime !== after.hasTime;
+  if (!changed) return data;
+  const editedIso = editedAt.toISOString();
+  const next: Transaction = {
+    ...current,
+    amountCents: after.amountCents,
+    type: after.type,
+    description: after.description,
+    category: after.category,
+    accountId: after.accountId,
+    methodId: after.methodId,
+    methodName: after.methodName,
+    wallet: after.accountId,
+    createdAt: after.createdAt,
+    updatedAt: editedIso,
+    hasTime: after.hasTime,
+    revisions: [...current.revisions, { editedAt: editedIso, before, after }],
+  };
+  return {
+    ...data,
+    transactions: sortTransactions(
+      data.transactions.map((tx) => (tx.id === id ? next : tx)),
+    ),
+  };
+}
+
+export type TransferPatch = {
+  amountCents: number;
+  fromAccountId: AccountId;
+  fromAccountName?: string | null;
+  toAccountId: AccountId;
+  toAccountName?: string | null;
+  description: string;
+  createdAt: string;
+  hasTime: boolean;
+};
+
+/** Edita uma transferência com o mesmo registro; nunca vira receita/despesa. */
+export function editTransfer(
+  data: NormalizedCashData,
+  id: string,
+  patch: TransferPatch,
+  editedAt: Date = new Date(),
+  beforeNames: {
+    fromAccountName?: string | null;
+    toAccountName?: string | null;
+  } = {},
+): NormalizedCashData {
+  const current = data.transfers.find((tr) => tr.id === id);
+  if (!current || patch.fromAccountId === patch.toAccountId) return data;
+  const before = transferSnapshot(current, beforeNames);
+  const after: TransferSnapshot = {
+    amountCents: Math.round(patch.amountCents),
+    fromAccountId: patch.fromAccountId,
+    fromAccountName: patch.fromAccountName ?? null,
+    toAccountId: patch.toAccountId,
+    toAccountName: patch.toAccountName ?? null,
+    description: patch.description.trim(),
+    createdAt: patch.createdAt,
+    hasTime: patch.hasTime,
+  };
+  const changed =
+    before.amountCents !== after.amountCents ||
+    before.fromAccountId !== after.fromAccountId ||
+    before.toAccountId !== after.toAccountId ||
+    before.description !== after.description ||
+    before.createdAt !== after.createdAt ||
+    before.hasTime !== after.hasTime;
+  if (!changed) return data;
+  const editedIso = editedAt.toISOString();
+  const next: Transfer = {
+    ...current,
+    amountCents: after.amountCents,
+    fromAccountId: after.fromAccountId,
+    toAccountId: after.toAccountId,
+    fromWallet: after.fromAccountId,
+    toWallet: after.toAccountId,
+    description: after.description,
+    createdAt: after.createdAt,
+    updatedAt: editedIso,
+    hasTime: after.hasTime,
+    revisions: [...current.revisions, { editedAt: editedIso, before, after }],
+  };
+  return {
+    ...data,
+    transfers: data.transfers
+      .map((tr) => (tr.id === id ? next : tr))
+      .sort((a, b) =>
+        a.createdAt === b.createdAt
+          ? b.id.localeCompare(a.id)
+          : b.createdAt.localeCompare(a.createdAt),
+      ),
+  };
+}
+
+function mergeRevisionLists<T extends { editedAt: string; before: unknown; after: unknown }>(
+  a: readonly T[],
+  b: readonly T[],
+): T[] {
+  const seen = new Set<string>();
+  const merged: T[] = [];
+  for (const revision of [...a, ...b]) {
+    const key = JSON.stringify(revision);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(revision);
+  }
+  return merged.sort((x, y) => x.editedAt.localeCompare(y.editedAt));
+}
+
+/**
+ * Conflito de sync entre aparelhos: a existência de cada lançamento
+ * segue o lado escolhido (`chosen`), mas nenhuma revisão se perde e
+ * a versão editada por último vence — aparelho atrasado não
+ * ressuscita valor antigo por cima de uma edição mais nova.
+ */
+export function mergeRevisionHistories(
+  chosen: NormalizedCashData,
+  other: NormalizedCashData,
+): NormalizedCashData {
+  const otherTx = new Map(other.transactions.map((tx) => [tx.id, tx]));
+  const transactions = chosen.transactions.map((tx) => {
+    const rival = otherTx.get(tx.id);
+    if (!rival) return tx;
+    const winner = rival.updatedAt > tx.updatedAt ? rival : tx;
+    return {
+      ...winner,
+      updatedAt: winner.updatedAt,
+      revisions: mergeRevisionLists(tx.revisions, rival.revisions),
+    };
+  });
+  const otherTr = new Map(other.transfers.map((tr) => [tr.id, tr]));
+  const transfers = chosen.transfers.map((tr) => {
+    const rival = otherTr.get(tr.id);
+    if (!rival) return tr;
+    const winner = rival.updatedAt > tr.updatedAt ? rival : tr;
+    return {
+      ...winner,
+      updatedAt: winner.updatedAt,
+      revisions: mergeRevisionLists(tr.revisions, rival.revisions),
+    };
+  });
+  return {
+    ...chosen,
+    transactions: sortTransactions(transactions),
+    transfers,
   };
 }
