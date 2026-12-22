@@ -46,7 +46,7 @@ test("seletor tem sistema + 7 idiomas, vizinhos intactos", () => {
   }
   assert.match(index, /setPreference\(option\.id\)/);
   assert.match(index, /t\.theme/);
-  assert.match(index, /toggleTheme/);
+  assert.match(index, /setThemePreference\(option\.id\)/);
   assert.match(index, /t\.close/);
   // idioma do app repassado ao kit STOIC (perfil nos 7 idiomas)
   const layout = read("src/app/_layout.tsx");

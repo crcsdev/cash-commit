@@ -15,6 +15,7 @@ test("funcoes repetidas viraram icone desenhado, sem emoji", () => {
     "menu", "edit", "trash", "history", "plus", "close",
     "chevronLeft", "chevronRight", "chevronUp", "chevronDown",
     "archive", "unarchive", "sync", "signOut", "download",
+    "settings", "check",
   ]) {
     assert.ok(index.includes(`"${name}"`), `icone ${name} ausente`);
     assert.ok(index.split(`"${name}"`).length - 1 >= 2, `icone ${name} nao usado`);
@@ -82,6 +83,7 @@ test("rotulo acessivel e dica com o nome da funcao", () => {
   // Chaves dos rotulos existem nos 7 idiomas.
   for (const key of [
     "menu", "edit", "delete", "history", "close", "moveUp",
+    "settings", "back", "themeSystem", "chooseLanguage",
     "moveDown", "archive", "unarchive", "create", "syncNow",
     "signOut", "exportBackup", "previousMonth", "nextMonth",
     "newTransaction",
@@ -96,6 +98,7 @@ test("texto fica onde e conteudo ou escolha", () => {
   for (const kept of [
     "t.save}", "{t.cancel}", "{t.confirmDelete}",
     "{t.walletsManage}", "{t.categoriesManage}", "{t.reset}",
+    "{t.settings}",
     "STOIC Profile",
   ]) {
     assert.ok(index.includes(kept), `sumiu: ${kept}`);

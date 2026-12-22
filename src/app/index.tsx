@@ -177,7 +177,8 @@ function FeedbackPressable({
 type ActionIconName =
   | "menu" | "edit" | "trash" | "history" | "plus" | "close"
   | "chevronLeft" | "chevronRight" | "chevronUp" | "chevronDown"
-  | "archive" | "unarchive" | "sync" | "signOut" | "download";
+  | "archive" | "unarchive" | "sync" | "signOut" | "download"
+  | "settings" | "check";
 
 function ActionIcon({
   name,
@@ -273,6 +274,21 @@ function ActionIcon({
       {bar({ left: 15, top: 7, width: 8, height: 2, transform: [{ rotate: "45deg" }] })}
       {bar({ left: 15, top: 15, width: 8, height: 2, transform: [{ rotate: "-45deg" }] })}
     </>),
+    settings: (<>
+      {frame({ left: 7, top: 7, width: 10, height: 10, borderRadius: 5 })}
+      {bar({ left: 11, top: 1, width: 2, height: 5 })}
+      {bar({ left: 11, top: 18, width: 2, height: 5 })}
+      {bar({ left: 1, top: 11, width: 5, height: 2 })}
+      {bar({ left: 18, top: 11, width: 5, height: 2 })}
+      {bar({ left: 4, top: 4, width: 5, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 15, top: 4, width: 5, height: 2, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 4, top: 18, width: 5, height: 2, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 15, top: 18, width: 5, height: 2, transform: [{ rotate: "45deg" }] })}
+    </>),
+    check: (<>
+      {bar({ left: 2, top: 13, width: 8, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 8, top: 9, width: 13, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
     download: (<>
       {bar({ left: 11, top: 3, width: 2, height: 12 })}
       {bar({ left: 6, top: 12, width: 8, height: 2, transform: [{ rotate: "45deg" }] })}
@@ -306,7 +322,12 @@ function ActionIcon({
 }
 
 export default function Index() {
-  const { colors, fontFamily, isDark, toggleTheme } = useStoicTheme();
+  const {
+    colors,
+    fontFamily,
+    preference: themePreference,
+    setPreference: setThemePreference,
+  } = useStoicTheme();
   const { language, preference: languagePreference, setPreference, t } =
     useI18n();
   const { signedIn, username, profile, client, ready, logout, language: stoicLanguage } = useStoic();
@@ -328,6 +349,10 @@ export default function Index() {
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
   const [modal, setModal] = useState<OpenModal>(null);
+  // Menu: principal ou aba Configuracoes dentro do mesmo popup.
+  // Idioma abre popup proprio por cima, sem empilhar Modal nativo.
+  const [menuView, setMenuView] = useState<"main" | "settings">("main");
+  const [languageOpen, setLanguageOpen] = useState(false);
   // Pagina STOIC Profile de tela cheia, mesma do HIDRATE.SE e do
   // CALC: saldo no topo, perfil, sincronizar, sair e Feedback no
   // fim. Entrada unica no menu, fora de popup/cascata.
@@ -1033,6 +1058,14 @@ export default function Index() {
     { id: "ja", label: "日本語" },
     { id: "he", label: "עברית" },
   ];
+  const currentLanguageLabel =
+    languageOptions.find((option) => option.id === languagePreference)
+      ?.label ?? t.languageSystem;
+  const themeOptions: { id: "light" | "dark" | "system"; label: string }[] = [
+    { id: "light", label: t.themeLight },
+    { id: "dark", label: t.themeDark },
+    { id: "system", label: t.themeSystem },
+  ];
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
@@ -1044,7 +1077,11 @@ export default function Index() {
             <Text style={styles.subtitle}>{t.subtitle}</Text>
           </View>
           <FeedbackPressable
-            onPress={() => setModal("menu")}
+            onPress={() => {
+              setMenuView("main");
+              setLanguageOpen(false);
+              setModal("menu");
+            }}
             style={styles.iconBtn}
             accessibilityRole="button"
             accessibilityLabel={t.menu}
@@ -2002,90 +2039,143 @@ export default function Index() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Modal: menu (tema, idioma e entrada unica STOIC) ── */}
+      {/* ── Modal: menu com aba Configuracoes dentro do popup.
+          Idioma, tema e reset moram em Configuracoes; o idioma
+          abre popup proprio por cima do menu. ── */}
       <Modal
         visible={modal === "menu"}
         transparent
         animationType="fade"
-        onRequestClose={() => setModal(null)}
+        onRequestClose={() =>
+          languageOpen ? setLanguageOpen(false) : setModal(null)
+        }
       >
         <View style={styles.backdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => setModal(null)}
+            onPress={() =>
+              languageOpen ? setLanguageOpen(false) : setModal(null)
+            }
             accessibilityLabel={t.close}
           />
           <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>{t.menu}</Text>
+            {menuView === "main" ? (
+              <>
+                <Text style={styles.sheetTitle}>{t.menu}</Text>
 
-            <Text style={styles.label}>{t.theme}</Text>
-            <FeedbackPressable style={styles.btn} onPress={toggleTheme}>
-              <Text style={styles.btnText}>
-                {isDark ? `[ ${t.themeLight} ]` : `[ ${t.themeDark} ]`}
-              </Text>
-            </FeedbackPressable>
-
-            <Text style={styles.label}>{t.language}</Text>
-            <View style={[styles.row, styles.languageRow]}>
-              {languageOptions.map((option) => (
                 <FeedbackPressable
-                  key={option.id}
-                  style={[
-                    styles.btn,
-                    styles.languageBtn,
-                    languagePreference === option.id && styles.btnPrimary,
-                  ]}
-                  onPress={() => setPreference(option.id)}
+                  style={[styles.btn, styles.menuBtn]}
+                  onPress={() => {
+                    setWalletFormError("");
+                    setModal("wallets");
+                  }}
                 >
-                  <Text
-                    style={
-                      languagePreference === option.id
-                        ? styles.btnPrimaryText
-                        : styles.btnText
-                    }
-                  >
-                    {option.label}
-                  </Text>
+                  <Text style={styles.btnText}>{t.walletsManage}</Text>
                 </FeedbackPressable>
-              ))}
-            </View>
 
-            <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
-              onPress={() => {
-                setWalletFormError("");
-                setModal("wallets");
-              }}
-            >
-              <Text style={styles.btnText}>{t.walletsManage}</Text>
-            </FeedbackPressable>
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn]}
+                  onPress={() => {
+                    setCategoryError("");
+                    setModal("categories");
+                  }}
+                >
+                  <Text style={styles.btnText}>{t.categoriesManage}</Text>
+                </FeedbackPressable>
 
-            <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
-              onPress={() => {
-                setCategoryError("");
-                setModal("categories");
-              }}
-            >
-              <Text style={styles.btnText}>{t.categoriesManage}</Text>
-            </FeedbackPressable>
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
+                  onPress={() => setMenuView("settings")}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.settings}
+                >
+                  <ActionIcon name="settings" color={colors.text} />
+                  <Text style={styles.btnText}>{t.settings}</Text>
+                </FeedbackPressable>
 
-            <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
-              onPress={() => { setResetDone(false); setModal("reset"); }}
-            >
-              <Text style={styles.btnText}>{t.reset}</Text>
-            </FeedbackPressable>
+                {/* Entrada unica STOIC Profile, mesma pagina do
+                    HIDRATE.SE e do CALC. */}
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
+                  onPress={openStoic}
+                  accessibilityLabel="STOIC Profile"
+                >
+                  <Text style={styles.btnText}>STOIC Profile</Text>
+                </FeedbackPressable>
+              </>
+            ) : (
+              <>
+                <View style={styles.menuHeaderRow}>
+                  <FeedbackPressable
+                    style={styles.iconBtn}
+                    onPress={() => setMenuView("main")}
+                    accessibilityRole="button"
+                    accessibilityLabel={t.back}
+                  >
+                    <ActionIcon
+                      name={language === "he" ? "chevronRight" : "chevronLeft"}
+                      color={colors.text}
+                    />
+                  </FeedbackPressable>
+                  <Text style={[styles.sheetTitle, styles.menuHeaderTitle]}>
+                    {t.settings}
+                  </Text>
+                </View>
 
-            {/* Entrada unica STOIC Profile, mesma pagina do
-                HIDRATE.SE e do CALC. */}
-            <FeedbackPressable
-              style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
-              onPress={openStoic}
-accessibilityLabel="STOIC Profile"
-            >
-<Text style={styles.btnText}>STOIC Profile</Text>
-            </FeedbackPressable>
+                <Text style={styles.label}>{t.language}</Text>
+                <FeedbackPressable
+                  style={[styles.btn, styles.settingsRow]}
+                  onPress={() => setLanguageOpen(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t.language}: ${currentLanguageLabel}`}
+                  accessibilityState={{ expanded: languageOpen }}
+                >
+                  <Text style={[styles.btnText, styles.settingsRowText]}>
+                    {currentLanguageLabel}
+                  </Text>
+                  <View style={styles.iconCenterBox}>
+                    <ActionIcon name="chevronDown" color={colors.text} />
+                  </View>
+                </FeedbackPressable>
+
+                <Text style={styles.label}>{t.theme}</Text>
+                <View style={styles.themeRow}>
+                  {themeOptions.map((option) => (
+                    <FeedbackPressable
+                      key={option.id}
+                      style={[
+                        styles.btn,
+                        styles.themeBtn,
+                        themePreference === option.id && styles.btnPrimary,
+                      ]}
+                      onPress={() => setThemePreference(option.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t.theme}: ${option.label}`}
+                      accessibilityState={{
+                        selected: themePreference === option.id,
+                      }}
+                    >
+                      <Text
+                        style={
+                          themePreference === option.id
+                            ? styles.btnPrimaryText
+                            : styles.btnText
+                        }
+                      >
+                        {option.label}
+                      </Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn]}
+                  onPress={() => { setResetDone(false); setModal("reset"); }}
+                >
+                  <Text style={styles.btnText}>{t.reset}</Text>
+                </FeedbackPressable>
+              </>
+            )}
 
             <FeedbackPressable
               style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
@@ -2096,6 +2186,74 @@ accessibilityLabel="STOIC Profile"
               <ActionIcon name="close" color={colors.text} />
             </FeedbackPressable>
           </View>
+
+          {/* Popup de idiomas por cima do menu: fechar sem tocar
+              num idioma mantem o atual; tocar aplica na hora e
+              salva no aparelho (setPreference do i18n). */}
+          {languageOpen ? (
+            <View style={styles.languageBackdrop}>
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => setLanguageOpen(false)}
+                accessibilityLabel={t.close}
+              />
+              <View style={[styles.sheet, styles.languageSheet]}>
+                <Text style={styles.sheetTitle}>{t.chooseLanguage}</Text>
+                <ScrollView
+                  style={styles.sheetScroll}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {languageOptions.map((option) => (
+                    <FeedbackPressable
+                      key={option.id}
+                      style={[
+                        styles.btn,
+                        styles.settingsRow,
+                        styles.languageOption,
+                        languagePreference === option.id && styles.btnPrimary,
+                      ]}
+                      onPress={() => {
+                        setPreference(option.id);
+                        setLanguageOpen(false);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={option.label}
+                      accessibilityState={{
+                        selected: languagePreference === option.id,
+                      }}
+                    >
+                      <Text
+                        style={[
+                          languagePreference === option.id
+                            ? styles.btnPrimaryText
+                            : styles.btnText,
+                          styles.settingsRowText,
+                        ]}
+                      >
+                        {option.label}
+                      </Text>
+                      <View style={styles.iconCenterBox}>
+                        {languagePreference === option.id ? (
+                          <ActionIcon
+                            name="check"
+                            color={colors.onPrimary}
+                          />
+                        ) : null}
+                      </View>
+                    </FeedbackPressable>
+                  ))}
+                </ScrollView>
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
+                  onPress={() => setLanguageOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.close}
+                >
+                  <ActionIcon name="close" color={colors.text} />
+                </FeedbackPressable>
+              </View>
+            </View>
+          ) : null}
         </View>
       </Modal>
 
@@ -2104,7 +2262,7 @@ accessibilityLabel="STOIC Profile"
         visible={modal === "reset"}
         transparent
         animationType="fade"
-        onRequestClose={() => setModal(null)}
+        onRequestClose={() => setModal("menu")}
       >
         <KeyboardAvoidingView
           style={styles.backdrop}
@@ -2143,7 +2301,7 @@ accessibilityLabel="STOIC Profile"
               >
                 <Text style={styles.btnPrimaryText}>{t.confirmReset}</Text>
               </FeedbackPressable>
-              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setModal(null)}>
+              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setModal("menu")}>
                 <Text style={styles.btnText}>{t.cancel}</Text>
               </FeedbackPressable>
             </View>
@@ -2449,9 +2607,46 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       fontSize: 16,
     },
     row: { flexDirection: "row", gap: 8, marginTop: 14 },
-    // Seletor com sistema + 7 idiomas: quebra em linhas de 3.
-    languageRow: { flexWrap: "wrap" },
-    languageBtn: { flexGrow: 1, flexBasis: "30%" },
+    // Cabecalho da aba Configuracoes: voltar + titulo.
+    menuHeaderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginBottom: 4,
+    },
+    menuHeaderTitle: { marginBottom: 0 },
+    // Linha de escolha (idioma atual / opcao do popup): texto a
+    // esquerda, icone centrado nos dois eixos na caixa fixa.
+    settingsRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      minHeight: 52,
+    },
+    settingsRowText: { flex: 1, textAlign: "left" },
+    iconCenterBox: {
+      width: 44,
+      height: 44,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    // Popup de idiomas por cima do menu, dentro do mesmo Modal.
+    languageBackdrop: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: C.overlay,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 16,
+    },
+    languageSheet: { maxWidth: 420 },
+    languageOption: { marginTop: 8 },
+    themeRow: { flexDirection: "row", gap: 8 },
+    themeBtn: { flex: 1 },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     chip: {
       borderWidth: 1,
