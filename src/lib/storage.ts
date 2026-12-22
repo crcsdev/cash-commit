@@ -3,21 +3,43 @@
 // data.json pelo sync JSON do stoic-kit (ver src/app/index.tsx).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
+  sanitizeCashData,
+  sanitizeCategories,
   sanitizeTransactions,
   type CashData,
+  type Category,
   type Transaction,
 } from "./transactions";
 
 const TRANSACTIONS_KEY = "@cash-commit/transactions:v1";
+const CATEGORIES_KEY = "@cash-commit/categories:v1";
+
+export async function loadCashData(): Promise<Required<CashData>> {
+  try {
+    const [rawTx, rawCat] = await Promise.all([
+      AsyncStorage.getItem(TRANSACTIONS_KEY),
+      AsyncStorage.getItem(CATEGORIES_KEY),
+    ]);
+    return sanitizeCashData({
+      version: 1,
+      transactions: rawTx ? JSON.parse(rawTx) : [],
+      categories: rawCat ? JSON.parse(rawCat) : undefined,
+    });
+  } catch {
+    return sanitizeCashData(null);
+  }
+}
+
+export async function saveCashData(data: Required<CashData>): Promise<void> {
+  const clean = sanitizeCashData(data);
+  await AsyncStorage.multiSet([
+    [TRANSACTIONS_KEY, JSON.stringify(clean.transactions)],
+    [CATEGORIES_KEY, JSON.stringify(clean.categories)],
+  ]).catch(() => {});
+}
 
 export async function loadTransactions(): Promise<Transaction[]> {
-  try {
-    const raw = await AsyncStorage.getItem(TRANSACTIONS_KEY);
-    if (!raw) return [];
-    return sanitizeTransactions(JSON.parse(raw));
-  } catch {
-    return [];
-  }
+  return (await loadCashData()).transactions;
 }
 
 export async function saveTransactions(
@@ -25,10 +47,15 @@ export async function saveTransactions(
 ): Promise<void> {
   await AsyncStorage.setItem(
     TRANSACTIONS_KEY,
-    JSON.stringify(transactions),
+    JSON.stringify(sanitizeTransactions(transactions)),
   ).catch(() => {});
 }
 
-export async function loadCashData(): Promise<CashData> {
-  return { version: 1, transactions: await loadTransactions() };
+export async function loadCategories(): Promise<Category[]> {
+  try {
+    const raw = await AsyncStorage.getItem(CATEGORIES_KEY);
+    return sanitizeCategories(raw ? JSON.parse(raw) : undefined);
+  } catch {
+    return sanitizeCategories(undefined);
+  }
 }

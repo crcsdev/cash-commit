@@ -4,7 +4,7 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StoicProvider, useStoicTheme } from "stoic-kit";
-import { I18nProvider } from "../lib/i18n";
+import { I18nProvider, useI18n } from "../lib/i18n";
 import { stoicConfig } from "../lib/stoic";
 
 function RootStack() {
@@ -36,17 +36,24 @@ function RootStack() {
   );
 }
 
+function StoicShell() {
+  const { language } = useI18n();
+  return (
+    <StoicProvider config={stoicConfig} language={language}>
+      <RootStack />
+    </StoicProvider>
+  );
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      {/* Uma sessao STOIC para o app inteiro (conta/amigos/chat/perfil/
-          feedback, tema monospace branco/preto e o sync JSON das
-          movimentacoes compartilham o mesmo provider). */}
-      <StoicProvider config={stoicConfig}>
-        <I18nProvider>
-          <RootStack />
-        </I18nProvider>
-      </StoicProvider>
+      {/* Uma sessao STOIC para o app inteiro (perfil, feedback, tema
+          monospace branco/preto e o sync JSON das movimentacoes
+          compartilham o mesmo provider), no idioma do app. */}
+      <I18nProvider>
+        <StoicShell />
+      </I18nProvider>
     </SafeAreaProvider>
   );
 }

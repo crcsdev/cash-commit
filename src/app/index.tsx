@@ -25,36 +25,46 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
-  StoicWindow,
+  StoicAccount,
+  StoicFeedback,
+  StoicProfile,
   useStoic,
-  useStoicChatUnread,
   StoicName,
   useStoicData,
   useStoicTheme,
   type ThemeColors,
+  type WalletSummary,
 } from "stoic-kit";
 import { useI18n, type LanguagePreference } from "../lib/i18n";
 import { HTML_LANG } from "../lib/seo-head";
-import { loadCashData, loadTransactions, saveTransactions } from "../lib/storage";
+import { loadCashData, saveCashData } from "../lib/storage";
 import {
-  CATEGORIES,
+  categoryNameTaken,
   categoryTotals,
+  DEFAULT_CATEGORIES,
+  DEFAULT_CATEGORY_ID,
+  deleteCategory,
+  isBuiltinCategoryId,
+  makeCategory,
+  moveCategory,
   formatMoney,
   makeTransaction,
   monthlySeries,
   monthTotals,
   parseAmountToCents,
+  renameCategory,
   sanitizeCashData,
   sortTransactions,
   totalBalanceCents,
   transactionsInMonth,
   type CashData,
+  type Category,
   type CategoryId,
   type Transaction,
   type TransactionType,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | null;
+type OpenModal = "commit" | "menu" | "categories" | null;
 
 // Feedback de clique padrao da casa: hover simples com mouse e
 // destaque momentaneo no toque/teclado, sem nada ficar marcado
@@ -79,65 +89,28 @@ function FeedbackPressable({
   );
 }
 
-// Badge de nao lidas do STOIC Chat na identidade do Cash: quadrado,
-// invertido (fundo na cor do texto, numero na cor do fundo), fonte
-// monospace do tema. Some quando nao ha nada nao lido.
-function UnreadBadge({ count }: { count: number }) {
-  const { colors, fontFamily } = useStoicTheme();
-  if (count <= 0) return null;
-  return (
-    <View
-      style={{
-        minWidth: 22,
-        height: 20,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.text,
-        alignItems: "center",
-        justifyContent: "center",
-        paddingHorizontal: 5,
-      }}
-    >
-      <Text style={{ fontFamily, color: colors.background, fontSize: 12 }}>
-        {count > 99 ? "99+" : count}
-      </Text>
-    </View>
-  );
-}
-
 export default function Index() {
   const { colors, fontFamily, isDark, toggleTheme } = useStoicTheme();
   const { language, preference: languagePreference, setPreference, t } =
     useI18n();
-  const { signedIn, username, profile, language: stoicLanguage } = useStoic();
+  const { signedIn, username, profile, client, ready, logout, language: stoicLanguage } = useStoic();
   const styles = useMemo(
     () => makeStyles(colors, fontFamily),
     [colors, fontFamily],
   );
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [categoriesList, setCategoriesList] =
+    useState<Category[]>(DEFAULT_CATEGORIES);
   const [loaded, setLoaded] = useState(false);
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
   const [modal, setModal] = useState<OpenModal>(null);
-  // Janela STOIC de tela cheia (#4, molde HIDRATE.SE): entrada
-  // unica no menu, fora de popup/cascata, com abas Conta/Amigos/
-  // Chat/Perfil/Feedback.
+  // Pagina STOIC Profile de tela cheia, mesma do HIDRATE.SE e do
+  // CALC: saldo no topo, perfil, sincronizar, sair e Feedback no
+  // fim. Entrada unica no menu, fora de popup/cascata.
   const [stoicOpen, setStoicOpen] = useState(false);
-  // Badge de nao lidas (#2) no botao menu, no item STOIC e na aba
-  // Chat da janela: polling do kit com a janela fechada (0
-  // deslogado) e onUnreadChange da janela aberta, que limpa o
-  // badge na hora ao abrir a conversa sem esperar o polling.
-  const polledChatUnread = useStoicChatUnread();
-  const [chatUnread, setChatUnread] = useState(0);
-  useEffect(() => {
-    setChatUnread(polledChatUnread);
-  }, [polledChatUnread]);
-  const chatUnreadLabel =
-    chatUnread > 0
-      ? t.chatUnread.replace("{count}", String(chatUnread))
-      : null;
-  // Abrir a janela fecha o menu antes: nativo nao empilha Modals,
+  // Abrir o perfil fecha o menu antes: nativo nao empilha Modals,
   // entao espera o Modal do menu sair de cena.
   const openStoic = () => {
     setModal(null);
@@ -151,9 +124,23 @@ export default function Index() {
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<CategoryId>("other");
   const [formError, setFormError] = useState("");
+  // Gerenciar categorias
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editingCategoryName, setEditingCategoryName] = useState("");
+  const [deletingCategoryId, setDeletingCategoryId] = useState<string | null>(null);
+  const [moveToCategoryId, setMoveToCategoryId] =
+    useState<CategoryId>(DEFAULT_CATEGORY_ID);
+  const [categoryError, setCategoryError] = useState("");
+  // Saldo LSSRT do Perfil STOIC
+  const [wallet, setWallet] = useState<WalletSummary | null>(null);
+  const [walletError, setWalletError] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
 
   const transactionsRef = useRef<Transaction[]>([]);
   transactionsRef.current = transactions;
+  const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
+  categoriesRef.current = categoriesList;
 
   // Sync JSON (stoic.save/load): getData le do AsyncStorage na hora de
   // subir, entao o flush tardio (debounce, voltar ao app, logar)
@@ -165,22 +152,38 @@ export default function Index() {
   const { status: syncStatus, conflict } = stoicData;
 
   useEffect(() => {
-    loadTransactions().then((saved) => {
-      setTransactions(saved);
+    loadCashData().then((saved) => {
+      setTransactions(saved.transactions);
+      setCategoriesList(saved.categories);
       setLoaded(true);
     });
   }, []);
 
+  const applyData = useCallback(
+    (next: Required<CashData>, sync = true) => {
+      const clean = sanitizeCashData(next);
+      setTransactions(clean.transactions);
+      setCategoriesList(clean.categories);
+      void saveCashData(clean);
+      if (sync) {
+        void stoicData.save(clean).catch(() => {});
+      }
+      return clean;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const applyTransactions = useCallback(
     (next: Transaction[], sync = true) => {
-      const sorted = sortTransactions(next);
-      setTransactions(sorted);
-      void saveTransactions(sorted);
-      if (sync) {
-        void stoicData
-          .save({ version: 1, transactions: sorted })
-          .catch(() => {});
-      }
+      applyData(
+        {
+          version: 1,
+          transactions: sortTransactions(next),
+          categories: categoriesRef.current,
+        },
+        sync,
+      );
     },
     // stoicData.save e estavel (instancia do kit); o objeto muda a
     // cada estado, por isso so ele entra na dependencia via ref abaixo.
@@ -244,6 +247,122 @@ export default function Index() {
           ? t.syncError
           : t.syncSynced;
 
+  const categoryLabel = useCallback(
+    (category: Category | CategoryId): string => {
+      const found =
+        typeof category === "string"
+          ? categoriesList.find((c) => c.id === category)
+          : category;
+      if (found?.name) return found.name;
+      const id = found?.id ?? (category as string);
+      return isBuiltinCategoryId(id) ? t.categories[id] : t.categories.other;
+    },
+    [categoriesList, t],
+  );
+
+  const currentData = (): Required<CashData> => ({
+    version: 1,
+    transactions: transactionsRef.current,
+    categories: categoriesRef.current,
+  });
+
+  const handleCreateCategory = () => {
+    const name = newCategoryName.trim();
+    if (!name) return setCategoryError(t.invalidCategory);
+    if (categoryNameTaken(categoriesRef.current, name, undefined, categoryLabel)) {
+      return setCategoryError(t.categoryExists);
+    }
+    const created = makeCategory(name);
+    applyData({
+      ...currentData(),
+      categories: [...categoriesRef.current, created],
+    });
+    setNewCategoryName("");
+    setCategoryError("");
+    setCategory(created.id);
+  };
+
+  const handleRenameCategory = (id: string) => {
+    const name = editingCategoryName.trim();
+    if (!name) return setCategoryError(t.invalidCategory);
+    if (categoryNameTaken(categoriesRef.current, name, id, categoryLabel)) {
+      return setCategoryError(t.categoryExists);
+    }
+    applyData({
+      ...currentData(),
+      categories: renameCategory(categoriesRef.current, id, name),
+    });
+    setEditingCategoryId(null);
+    setCategoryError("");
+  };
+
+  const handleMoveCategory = (id: string, direction: -1 | 1) => {
+    applyData({
+      ...currentData(),
+      categories: moveCategory(categoriesRef.current, id, direction),
+    });
+  };
+
+  const handleDeleteCategory = () => {
+    if (!deletingCategoryId) return;
+    const next = deleteCategory(
+      currentData(),
+      deletingCategoryId,
+      moveToCategoryId,
+    );
+    applyData(next);
+    if (category === deletingCategoryId) {
+      setCategory(
+        next.categories.some((c) => c.id === moveToCategoryId)
+          ? moveToCategoryId
+          : DEFAULT_CATEGORY_ID,
+      );
+    }
+    setDeletingCategoryId(null);
+    setEditingCategoryId(null);
+    setCategoryError("");
+  };
+
+  const refreshWallet = useCallback(async () => {
+    if (!signedIn) {
+      setWallet(null);
+      return;
+    }
+    setWalletError(false);
+    try {
+      setWallet(await client.getWallet());
+    } catch {
+      setWallet(null);
+      setWalletError(true);
+    }
+  }, [client, signedIn]);
+
+  useEffect(() => {
+    if (stoicOpen) void refreshWallet();
+  }, [stoicOpen, refreshWallet]);
+
+  const handleProfileSync = async () => {
+    if (profileBusy) return;
+    setProfileBusy(true);
+    try {
+      await handleSyncNow();
+      await refreshWallet();
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (profileBusy) return;
+    setProfileBusy(true);
+    try {
+      await logout();
+      setWallet(null);
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
   const handleCommit = () => {
     const amountCents = parseAmountToCents(amount);
     if (amountCents === null) {
@@ -281,15 +400,12 @@ export default function Index() {
     const data = await stoicData.resolveConflict("remote");
     if (data) {
       // Ja esta no servidor: so aplica local, sem subir de novo.
-      applyTransactions(sanitizeCashData(data).transactions, false);
+      applyData(sanitizeCashData(data), false);
     }
   };
 
   const handleConflictKeep = async () => {
-    await stoicData.resolveConflict("local", {
-      version: 1,
-      transactions: transactionsRef.current,
-    });
+    await stoicData.resolveConflict("local", currentData());
   };
 
   const formatDate = (iso: string) =>
@@ -310,13 +426,9 @@ export default function Index() {
   ];
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* ── Cabecalho ── */}
+    <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+      {/* ── Cabecalho fixo: fora da rolagem, sempre no topo ── */}
+      <View style={styles.headerWrap}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={styles.h1}>Cash Commit</Text>
@@ -325,15 +437,17 @@ export default function Index() {
           <FeedbackPressable
             onPress={() => setModal("menu")}
             style={[styles.smallBtn, styles.menuBtnRow]}
-            accessibilityLabel={
-              chatUnreadLabel ? `${t.menu}, ${chatUnreadLabel}` : t.menu
-            }
+accessibilityLabel={t.menu}
           >
-            <Text style={styles.smallBtnText}>[ {t.menu} ]</Text>
-            <UnreadBadge count={chatUnread} />
+<Text style={styles.smallBtnText}>[ {t.menu} ]</Text>
           </FeedbackPressable>
         </View>
-
+      </View>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         {/* ── Saldo atual + balanco do mes ── */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{t.currentBalance}</Text>
@@ -438,7 +552,7 @@ export default function Index() {
               <View key={row.category} style={styles.categoryRow}>
                 <View style={styles.categoryHeader}>
                   <Text style={styles.txDescription}>
-                    {t.categories[row.category]}
+                    {categoryLabel(row.category)}
                   </Text>
                   <Text style={styles.txAmount}>
                     {formatMoney(row.balanceCents, language)}
@@ -515,10 +629,10 @@ export default function Index() {
             <View key={tx.id} style={styles.txRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.txDescription}>
-                  {tx.description || t.categories[tx.category]}
+                  {tx.description || categoryLabel(tx.category)}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {t.categories[tx.category]} · {formatDate(tx.createdAt)}
+                  {categoryLabel(tx.category)} · {formatDate(tx.createdAt)}
                 </Text>
               </View>
               <Text style={styles.txAmount}>
@@ -595,23 +709,23 @@ export default function Index() {
 
             <Text style={styles.label}>{t.category}</Text>
             <View style={styles.chips}>
-              {CATEGORIES.map((option) => (
+              {categoriesList.map((option) => (
                 <FeedbackPressable
-                  key={option}
+                  key={option.id}
                   style={[
                     styles.chip,
-                    category === option && styles.btnPrimary,
+                    category === option.id && styles.btnPrimary,
                   ]}
-                  onPress={() => setCategory(option)}
+                  onPress={() => setCategory(option.id)}
                 >
                   <Text
                     style={
-                      category === option
+                      category === option.id
                         ? styles.btnPrimaryText
                         : styles.btnText
                     }
                   >
-                    {t.categories[option]}
+                    {categoryLabel(option)}
                   </Text>
                 </FeedbackPressable>
               ))}
@@ -633,6 +747,193 @@ export default function Index() {
                 <Text style={styles.btnText}>{t.cancel}</Text>
               </FeedbackPressable>
             </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Modal: gerenciar categorias ── */}
+      <Modal
+        visible={modal === "categories"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.categoriesManage}</Text>
+            <ScrollView
+              style={styles.sheetScroll}
+              keyboardShouldPersistTaps="handled"
+            >
+              {categoriesList.map((item, index) => {
+                const count = transactions.filter(
+                  (tx) => tx.category === item.id,
+                ).length;
+                const editing = editingCategoryId === item.id;
+                return (
+                  <View key={item.id} style={styles.categoryManageRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.txDescription}>
+                        {categoryLabel(item)}
+                      </Text>
+                      <Text style={styles.txMeta}>
+                        {t.categoryCount.replace("{count}", String(count))}
+                        {item.id === DEFAULT_CATEGORY_ID
+                          ? ` · ${t.protectedCategory}`
+                          : ""}
+                      </Text>
+                    </View>
+                    <FeedbackPressable
+                      style={styles.smallBtn}
+                      disabled={index === 0}
+                      onPress={() => handleMoveCategory(item.id, -1)}
+                      accessibilityLabel={`${t.moveUp}: ${categoryLabel(item)}`}
+                    >
+                      <Text style={styles.smallBtnText}>[ ^ ]</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable
+                      style={styles.smallBtn}
+                      disabled={index === categoriesList.length - 1}
+                      onPress={() => handleMoveCategory(item.id, 1)}
+                      accessibilityLabel={`${t.moveDown}: ${categoryLabel(item)}`}
+                    >
+                      <Text style={styles.smallBtnText}>[ v ]</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable
+                      style={styles.smallBtn}
+                      onPress={() => {
+                        setEditingCategoryId(editing ? null : item.id);
+                        setEditingCategoryName(categoryLabel(item));
+                        setDeletingCategoryId(null);
+                        setCategoryError("");
+                      }}
+                      accessibilityLabel={`${t.edit}: ${categoryLabel(item)}`}
+                    >
+                      <Text style={styles.smallBtnText}>[ {t.edit} ]</Text>
+                    </FeedbackPressable>
+                    {editing ? (
+                      <View style={styles.categoryEditBox}>
+                        <TextInput
+                          style={styles.input}
+                          value={editingCategoryName}
+                          onChangeText={setEditingCategoryName}
+                          placeholder={t.categoryName}
+                          placeholderTextColor={colors.text}
+                          maxLength={40}
+                        />
+                        <View style={styles.row}>
+                          <FeedbackPressable
+                            style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
+                            onPress={() => handleRenameCategory(item.id)}
+                          >
+                            <Text style={styles.btnPrimaryText}>
+                              {t.saveCategory}
+                            </Text>
+                          </FeedbackPressable>
+                          {item.id !== DEFAULT_CATEGORY_ID ? (
+                            <FeedbackPressable
+                              style={[styles.btn, styles.flexBtn]}
+                              onPress={() => {
+                                setDeletingCategoryId(item.id);
+                                setMoveToCategoryId(DEFAULT_CATEGORY_ID);
+                                setCategoryError("");
+                              }}
+                            >
+                              <Text style={styles.btnText}>
+                                {t.deleteCategory}
+                              </Text>
+                            </FeedbackPressable>
+                          ) : null}
+                        </View>
+                        {deletingCategoryId === item.id ? (
+                          <View style={styles.categoryDeleteBox}>
+                            <Text style={styles.bodyText}>
+                              {t.deleteCategoryBody.replace(
+                                "{count}",
+                                String(count),
+                              )}
+                            </Text>
+                            <Text style={styles.label}>{t.moveTo}</Text>
+                            <View style={styles.chips}>
+                              {categoriesList
+                                .filter((c) => c.id !== item.id)
+                                .map((destination) => (
+                                  <FeedbackPressable
+                                    key={destination.id}
+                                    style={[
+                                      styles.chip,
+                                      moveToCategoryId === destination.id &&
+                                        styles.btnPrimary,
+                                    ]}
+                                    onPress={() =>
+                                      setMoveToCategoryId(destination.id)
+                                    }
+                                  >
+                                    <Text
+                                      style={
+                                        moveToCategoryId === destination.id
+                                          ? styles.btnPrimaryText
+                                          : styles.btnText
+                                      }
+                                    >
+                                      {categoryLabel(destination)}
+                                    </Text>
+                                  </FeedbackPressable>
+                                ))}
+                            </View>
+                            <View style={styles.row}>
+                              <FeedbackPressable
+                                style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
+                                onPress={handleDeleteCategory}
+                              >
+                                <Text style={styles.btnPrimaryText}>
+                                  {t.confirmDelete}
+                                </Text>
+                              </FeedbackPressable>
+                              <FeedbackPressable
+                                style={[styles.btn, styles.flexBtn]}
+                                onPress={() => setDeletingCategoryId(null)}
+                              >
+                                <Text style={styles.btnText}>{t.cancel}</Text>
+                              </FeedbackPressable>
+                            </View>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+
+              <Text style={styles.label}>{t.newCategory}</Text>
+              <TextInput
+                style={styles.input}
+                value={newCategoryName}
+                onChangeText={setNewCategoryName}
+                placeholder={t.categoryName}
+                placeholderTextColor={colors.text}
+                maxLength={40}
+                onSubmitEditing={handleCreateCategory}
+              />
+              {categoryError ? (
+                <Text style={styles.error}>{categoryError}</Text>
+              ) : null}
+              <FeedbackPressable
+                style={[styles.btn, styles.btnPrimary, styles.menuBtn]}
+                onPress={handleCreateCategory}
+              >
+                <Text style={styles.btnPrimaryText}>{t.create}</Text>
+              </FeedbackPressable>
+            </ScrollView>
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => setModal(null)}
+            >
+              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            </FeedbackPressable>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -685,17 +986,24 @@ export default function Index() {
               ))}
             </View>
 
-            {/* Entrada unica STOIC (#4): abre a janela de tela cheia
-                com todas as opcoes em abas; badge avisa nao lidas. */}
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => {
+                setCategoryError("");
+                setModal("categories");
+              }}
+            >
+              <Text style={styles.btnText}>{t.categoriesManage}</Text>
+            </FeedbackPressable>
+
+            {/* Entrada unica STOIC Profile, mesma pagina do
+                HIDRATE.SE e do CALC. */}
             <FeedbackPressable
               style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
               onPress={openStoic}
-              accessibilityLabel={
-                chatUnreadLabel ? `STOIC, ${chatUnreadLabel}` : "STOIC"
-              }
+accessibilityLabel="STOIC Profile"
             >
-              <Text style={styles.btnText}>STOIC</Text>
-              <UnreadBadge count={chatUnread} />
+<Text style={styles.btnText}>STOIC Profile</Text>
             </FeedbackPressable>
 
             <FeedbackPressable
@@ -708,20 +1016,95 @@ export default function Index() {
         </View>
       </Modal>
 
-      {/* Janela STOIC (#4): tela cheia, abas Conta/Amigos/Chat/
-          Perfil/Feedback, descricao e status do backup abaixo do
-          container, tema/identidade do Cash (kit) e teclado
-          tratado pelo kit. */}
-      <StoicWindow
+      {/* STOIC Profile: mesma pagina do HIDRATE.SE e do CALC.
+          Saldo LSSRT no topo, perfil do kit (foto/nome/status,
+          excluir conta), sincronizar, sair e Feedback no fim.
+          Fora da conta: entrar/criar com a chave + Feedback. */}
+      <Modal
         visible={stoicOpen}
-        onClose={() => setStoicOpen(false)}
-        language={language === "pt" ? "pt" : "en"}
-        onSyncNow={handleSyncNow}
-        description={t.stoicDescription}
-        statusText={syncLabel}
-        onUnreadChange={setChatUnread}
-      />
+        animationType="slide"
+        onRequestClose={() => setStoicOpen(false)}
+      >
+        <SafeAreaView style={styles.safe} edges={["top", "left", "right", "bottom"]}>
+          <View style={styles.headerWrap}>
+            <View style={styles.header}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.h1}>STOIC Profile</Text>
+              </View>
+              <FeedbackPressable
+                onPress={() => setStoicOpen(false)}
+                style={styles.smallBtn}
+                accessibilityLabel={t.close}
+              >
+                <Text style={styles.smallBtnText}>[ {t.close} ]</Text>
+              </FeedbackPressable>
+            </View>
+          </View>
+          {!ready ? (
+            <View style={styles.profileCenter}>
+              <Text style={styles.bodyText}>{t.balanceLoading}</Text>
+            </View>
+          ) : !signedIn ? (
+            <ScrollView
+              style={styles.scroll}
+              contentContainerStyle={styles.scrollContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <StoicAccount
+                sections={["conta", "feedback"]}
+                hideTitle
+                description={t.stoicDescription}
+              />
+            </ScrollView>
+          ) : (
+            <ScrollView
+              style={styles.scroll}
+              contentContainerStyle={styles.scrollContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>{t.balanceLssrt}</Text>
+                <Text style={styles.balance}>
+                  {wallet
+                    ? `${wallet.balance.toLocaleString(
+                        language === "pt" ? "pt-BR" : language,
+                        {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        },
+                      )} LSSRT`
+                    : walletError
+                      ? t.balanceError
+                      : t.balanceLoading}
+                </Text>
+                <Text style={styles.syncLine}>{syncLabel}</Text>
+              </View>
 
+              <StoicProfile />
+
+              <FeedbackPressable
+                style={[styles.btn, styles.btnPrimary, styles.menuBtn]}
+                onPress={handleProfileSync}
+                disabled={profileBusy}
+              >
+                <Text style={styles.btnPrimaryText}>{t.syncNow}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable
+                style={[styles.btn, styles.menuBtn]}
+                onPress={handleSignOut}
+                disabled={profileBusy}
+              >
+                <Text style={styles.btnText}>{t.signOut}</Text>
+              </FeedbackPressable>
+
+              <Text style={[styles.sectionTitle, styles.feedbackTitle]}>
+                {t.feedback}
+              </Text>
+              <StoicFeedback />
+            </ScrollView>
+          )}
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -733,16 +1116,26 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     scroll: { flex: 1 },
     scrollContent: {
       padding: 16,
+      paddingTop: 16,
       paddingBottom: 60,
       width: "100%",
       maxWidth: 640,
       alignSelf: "center",
     },
+    headerWrap: {
+      backgroundColor: C.background,
+      borderBottomWidth: 1,
+      borderBottomColor: C.border,
+      paddingHorizontal: 16,
+      zIndex: 10,
+    },
     header: {
       flexDirection: "row",
-      alignItems: "flex-start",
-      marginTop: 8,
-      marginBottom: 18,
+      alignItems: "center",
+      width: "100%",
+      maxWidth: 640,
+      alignSelf: "center",
+      paddingVertical: 12,
       gap: 12,
     },
     h1: { ...font, fontSize: 26, color: C.text },
@@ -925,5 +1318,31 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     flexBtn: { flex: 1 },
     menuBtn: { marginTop: 8 },
     error: { ...font, color: C.danger, fontSize: 13, marginTop: 12 },
+    sheetScroll: { flexShrink: 1 },
+    categoryManageRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 8,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surface,
+      padding: 12,
+      marginBottom: 8,
+    },
+    categoryEditBox: { width: "100%" },
+    categoryDeleteBox: {
+      borderWidth: 1,
+      borderColor: C.border,
+      padding: 12,
+      marginTop: 12,
+    },
+    profileCenter: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 16,
+    },
+    feedbackTitle: { marginTop: 22 },
   });
 }

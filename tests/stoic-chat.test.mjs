@@ -1,8 +1,8 @@
-// STOIC no Cash Commit (#4): entrada unica STOIC no menu abrindo
-// a janela de tela cheia do kit (StoicWindow, molde HIDRATE.SE)
-// com abas Conta/Amigos/Chat/Perfil/Feedback -- sem filho em
-// cascata. Badge de nao lidas no botao menu, no item STOIC e na
-// aba Chat; descricao/status abaixo do container e sync.
+// STOIC Profile no Cash Commit: mesma pagina do HIDRATE.SE e do
+// CALC -- saldo LSSRT no topo, perfil do kit (foto/nome/status,
+// excluir conta), sincronizar, sair e Feedback no fim. Fora da
+// conta: entrar/criar com a chave + Feedback. Sem janela de
+// abas Conta/Amigos/Chat.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -14,55 +14,43 @@ import {
 const read = (path) =>
   readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("kit sincronizado expoe StoicWindow com as 5 abas e badge", () => {
+test("kit sincronizado expoe perfil, conta e feedback atuais", () => {
   const index = read("../packages/stoic-kit/src/index.ts");
-  assert.match(index, /StoicWindow/);
-  const win = read("../packages/stoic-kit/src/components/StoicWindow.tsx");
-  const order = ['"conta"', '"amigos"', '"chat"', '"perfil"', '"feedback"'].map(
-    (id) => win.indexOf(id),
-  );
-  assert.ok(order.every((pos) => pos >= 0));
-  assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(win, /<Modal/);
-  assert.match(win, /useStoicChatUnread/);
-  assert.match(win, /description/);
-  assert.match(win, /statusText/);
-  assert.match(win, /KeyboardAvoidingView/);
+  assert.match(index, /StoicProfile/);
+  assert.match(index, /StoicAccount/);
+  assert.match(index, /StoicFeedback/);
+  const profile = read("../packages/stoic-kit/src/components/StoicProfile.tsx");
+  assert.match(profile, /showDelete/);
 });
 
-test("menu tem entrada unica STOIC com badge, sem cascata", () => {
+test("menu tem entrada unica STOIC Profile, sem cascata", () => {
   const screen = read("../src/app/index.tsx");
-  // Badge no botao menu e no item STOIC.
-  assert.equal((screen.match(/<UnreadBadge count=\{chatUnread\} \/>/g) || []).length, 2);
   assert.match(screen, /onPress=\{openStoic\}/);
-  assert.doesNotMatch(screen, /cascade|StoicAccount|<StoicChat|stoicSections/);
-  assert.doesNotMatch(screen, /pageY/);
-  // Libs da cascata removidas.
+  assert.match(screen, />STOIC Profile</);
+  assert.doesNotMatch(screen, /StoicWindow|useStoicChatUnread|cascade/);
   for (const rel of ["../src/lib/popupCascade.ts", "../src/lib/useKeyboardArea.ts"]) {
     assert.equal(existsSync(new URL(rel, import.meta.url)), false, rel);
   }
 });
 
-test("tela abre StoicWindow com sync, descricao, status e idioma", () => {
+test("pagina de perfil na ordem saldo, perfil, sync, sair, feedback", () => {
   const screen = read("../src/app/index.tsx");
-  assert.match(screen, /<StoicWindow/);
-  assert.match(screen, /visible=\{stoicOpen\}/);
-  assert.match(screen, /language=\{language === "pt" \? "pt" : "en"\}/);
-  assert.match(screen, /onSyncNow=\{handleSyncNow\}/);
-  assert.match(screen, /description=\{t\.stoicDescription\}/);
-  assert.match(screen, /statusText=\{syncLabel\}/);
-  assert.match(screen, /onUnreadChange=\{setChatUnread\}/);
-  assert.match(screen, /useStoicChatUnread\(\)/);
-  assert.match(screen, /setChatUnread\(polledChatUnread\)/);
-  // Modals da tela: commit + menu; o da janela mora no kit.
-  assert.equal((screen.match(/<Modal/g) || []).length, 2);
+  const balance = screen.indexOf("t.balanceLssrt");
+  const profile = screen.indexOf("<StoicProfile />");
+  const sync = screen.indexOf("t.syncNow", profile);
+  const signOut = screen.indexOf("t.signOut", sync);
+  const feedback = screen.indexOf("<StoicFeedback />", signOut);
+  assert.ok(balance > 0 && profile > balance);
+  assert.ok(sync > profile && signOut > sync && feedback > signOut);
+  assert.match(screen, /sections=\{\["conta", "feedback"\]\}/);
+  assert.match(screen, /client\.getWallet\(\)/);
+  assert.match(screen, /await logout\(\)/);
   const i18n = read("../src/lib/i18n.tsx");
-  assert.match(i18n, /chatUnread: "\{count\} mensagens não lidas"/);
-  assert.match(i18n, /chatUnread: "\{count\} unread messages"/);
-  assert.match(i18n, /stoicDescription:/);
+  assert.equal((i18n.match(/balanceLssrt:/g) || []).length, 7);
+  assert.equal((i18n.match(/signOut:/g) || []).length, 7);
 });
 
-test("total de nao lidas soma as conversas (badge)", () => {
+test("total de nao lidas soma as conversas (kit)", () => {
   assert.equal(totalStoicUnread([]), 0);
   assert.equal(
     totalStoicUnread([{ unread: 2 }, { unread: 0 }, { unread: 3 }]),

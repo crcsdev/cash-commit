@@ -15,7 +15,22 @@ export const CATEGORIES = [
   "other",
 ] as const;
 
-export type CategoryId = (typeof CATEGORIES)[number];
+export type BuiltinCategoryId = (typeof CATEGORIES)[number];
+/** Id livre: builtin conhecido ou `cat-...` criado pela pessoa. */
+export type CategoryId = string;
+
+/**
+ * Categoria gerenciavel. `name: null` em builtin = nome traduzido
+ * pelo i18n; renomear grava o nome escolhido (vale em todo idioma).
+ */
+export type Category = { id: CategoryId; name: string | null };
+
+export const DEFAULT_CATEGORY_ID: BuiltinCategoryId = "other";
+
+export const DEFAULT_CATEGORIES: Category[] = CATEGORIES.map((id) => ({
+  id,
+  name: null,
+}));
 
 export type Transaction = {
   id: string;
@@ -32,13 +47,120 @@ export type Transaction = {
 export type CashData = {
   version: 1;
   transactions: Transaction[];
+  /** Ausente em dados antigos = categorias padrao. */
+  categories?: Category[];
 };
 
-export function isCategoryId(value: unknown): value is CategoryId {
+export function isBuiltinCategoryId(
+  value: unknown,
+): value is BuiltinCategoryId {
   return (
     typeof value === "string" &&
     (CATEGORIES as readonly string[]).includes(value)
   );
+}
+
+const CATEGORY_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export function isCategoryId(value: unknown): value is CategoryId {
+  return typeof value === "string" && CATEGORY_ID_RE.test(value);
+}
+
+/**
+ * Limpa a lista de categorias vinda do storage/sync. Sem lista
+ * (dados antigos) devolve as padrao; com lista, respeita criadas,
+ * renomeadas, reordenadas e excluidas, mas "other" sempre existe:
+ * e o destino seguro de lancamento orfao e nao pode ser excluido.
+ */
+export function sanitizeCategories(value: unknown): Category[] {
+  if (!Array.isArray(value)) return DEFAULT_CATEGORIES.map((c) => ({ ...c }));
+  const seen = new Set<string>();
+  const result: Category[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<Category>;
+    if (!isCategoryId(raw.id) || seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    const name =
+      typeof raw.name === "string" && raw.name.trim()
+        ? raw.name.trim().slice(0, 40)
+        : null;
+    result.push({ id: raw.id, name });
+  }
+  if (!seen.has(DEFAULT_CATEGORY_ID)) {
+    result.push({ id: DEFAULT_CATEGORY_ID, name: null });
+  }
+  return result;
+}
+
+export function makeCategory(name: string): Category {
+  return {
+    id: `cat-${Date.now().toString(36)}-${Math.random()
+      .toString(36)
+      .slice(2, 10)}`,
+    name: name.trim().slice(0, 40),
+  };
+}
+
+/** Nome repetido (sem caixa) entre as categorias, ignorando `exceptId`. */
+export function categoryNameTaken(
+  categories: readonly Category[],
+  name: string,
+  exceptId?: string,
+  labelOf: (category: Category) => string = (c) => c.name ?? c.id,
+): boolean {
+  const wanted = name.trim().toLocaleLowerCase();
+  return categories.some(
+    (c) => c.id !== exceptId && labelOf(c).trim().toLocaleLowerCase() === wanted,
+  );
+}
+
+export function renameCategory(
+  categories: readonly Category[],
+  id: string,
+  name: string,
+): Category[] {
+  const clean = name.trim().slice(0, 40);
+  if (!clean) return [...categories];
+  return categories.map((c) => (c.id === id ? { ...c, name: clean } : c));
+}
+
+export function moveCategory(
+  categories: readonly Category[],
+  id: string,
+  direction: -1 | 1,
+): Category[] {
+  const index = categories.findIndex((c) => c.id === id);
+  const target = index + direction;
+  if (index < 0 || target < 0 || target >= categories.length) {
+    return [...categories];
+  }
+  const next = [...categories];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+/**
+ * Exclui a categoria movendo os lancamentos dela para `moveToId`
+ * (padrao "other"). Lancamento nunca some junto. "other" e
+ * protegida: excluir ela devolve os dados intactos.
+ */
+export function deleteCategory(
+  data: Required<CashData>,
+  id: string,
+  moveToId: string = DEFAULT_CATEGORY_ID,
+): Required<CashData> {
+  if (id === DEFAULT_CATEGORY_ID) return data;
+  const destination = data.categories.some((c) => c.id === moveToId && c.id !== id)
+    ? moveToId
+    : DEFAULT_CATEGORY_ID;
+  return {
+    ...data,
+    categories: data.categories.filter((c) => c.id !== id),
+    transactions: data.transactions.map((tx) =>
+      tx.category === id ? { ...tx, category: destination } : tx,
+    ),
+  };
 }
 
 /**
@@ -225,7 +347,10 @@ export function monthlySeries(
  * ter uma versao mais nova do app): descarta o que nao presta em vez
  * de quebrar a tela.
  */
-export function sanitizeTransactions(value: unknown): Transaction[] {
+export function sanitizeTransactions(
+  value: unknown,
+  validCategoryIds?: ReadonlySet<string>,
+): Transaction[] {
   if (!Array.isArray(value)) return [];
   const result: Transaction[] = [];
   for (const item of value) {
@@ -248,14 +373,28 @@ export function sanitizeTransactions(value: unknown): Transaction[] {
       amountCents: Math.round(tx.amountCents),
       type: tx.type,
       description: typeof tx.description === "string" ? tx.description : "",
-      category: isCategoryId(tx.category) ? tx.category : "other",
+      category:
+        isCategoryId(tx.category) &&
+        (validCategoryIds
+          ? validCategoryIds.has(tx.category)
+          : isBuiltinCategoryId(tx.category))
+          ? tx.category
+          : DEFAULT_CATEGORY_ID,
       createdAt: tx.createdAt,
     });
   }
   return sortTransactions(result);
 }
 
-export function sanitizeCashData(value: unknown): CashData {
+export function sanitizeCashData(value: unknown): Required<CashData> {
   const data = (value ?? {}) as Partial<CashData>;
-  return { version: 1, transactions: sanitizeTransactions(data.transactions) };
+  const categories = sanitizeCategories(data.categories);
+  return {
+    version: 1,
+    categories,
+    transactions: sanitizeTransactions(
+      data.transactions,
+      new Set(categories.map((c) => c.id)),
+    ),
+  };
 }
