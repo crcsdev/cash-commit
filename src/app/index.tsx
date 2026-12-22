@@ -39,19 +39,27 @@ import { useI18n, type LanguagePreference } from "../lib/i18n";
 import { HTML_LANG } from "../lib/seo-head";
 import { loadCashData, saveCashData } from "../lib/storage";
 import {
+  accountBalances,
   categoryNameTaken,
   categoryTotals,
   DEFAULT_CATEGORIES,
   DEFAULT_CATEGORY_ID,
+  DEFAULT_ACCOUNTS,
+  DEFAULT_METHODS,
   DEFAULT_WALLETS,
   DEFAULT_WALLET_ID,
+  deleteAccount,
   deleteCategory,
+  deleteMethod,
   isBuiltinCategoryId,
   isBuiltinWalletId,
+  makeAccount,
   makeCategory,
+  makeMethod,
   makeTransfer,
-  makeWallet,
+  methodNameTaken,
   moveCategory,
+  moveMethod,
   moveWallet,
   formatMoney,
   makeTransaction,
@@ -60,19 +68,24 @@ import {
   parseAmountToCents,
   parseSignedAmountToCents,
   renameCategory,
+  renameMethod,
   renameWallet,
+  resetCashData,
   sanitizeCashData,
+  setMethodAccount,
+  setMethodArchived,
   setWalletArchived,
   setWalletOpeningBalance,
   sortTransactions,
   totalCashBalanceCents,
   transactionsInMonth,
   transfersInMonth,
-  walletBalances,
   walletNameTaken,
+  type Account,
   type CashData,
   type Category,
   type CategoryId,
+  type PaymentMethod,
   type Transaction,
   type TransactionType,
   type Transfer,
@@ -80,7 +93,7 @@ import {
   type WalletId,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | "categories" | "wallets" | null;
+type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | null;
 type CommitMode = TransactionType | "transfer";
 
 // Feedback de clique padrao da casa: hover simples com mouse e
@@ -119,9 +132,12 @@ export default function Index() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categoriesList, setCategoriesList] =
     useState<Category[]>(DEFAULT_CATEGORIES);
-  const [walletsList, setWalletsList] = useState<Wallet[]>(DEFAULT_WALLETS);
+  const [walletsList, setWalletsList] = useState<Account[]>(DEFAULT_ACCOUNTS);
+  const [methodsList, setMethodsList] = useState<PaymentMethod[]>(DEFAULT_METHODS);
+  const [resetAt, setResetAt] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
-  const [walletFilter, setWalletFilter] = useState<WalletId | "all">("all");
+  const [walletFilter, setWalletFilter] = useState<string | "all">("all");
+  const [methodFilter, setMethodFilter] = useState<string | "all">("all");
   const [loaded, setLoaded] = useState(false);
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
@@ -141,9 +157,10 @@ export default function Index() {
   // Formulario do commit
   const [amount, setAmount] = useState("");
   const [type, setType] = useState<CommitMode>("out");
-  const [selectedWallet, setSelectedWallet] = useState<WalletId>(DEFAULT_WALLET_ID);
-  const [fromWallet, setFromWallet] = useState<WalletId>("bank");
-  const [toWallet, setToWallet] = useState<WalletId>(DEFAULT_WALLET_ID);
+  const [selectedMethod, setSelectedMethod] = useState<string | null>("cash");
+  const [selectedAccount, setSelectedAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [fromWallet, setFromWallet] = useState<string>("bank");
+  const [toWallet, setToWallet] = useState<string>(DEFAULT_WALLET_ID);
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<CategoryId>("other");
   const [formError, setFormError] = useState("");
@@ -161,6 +178,18 @@ export default function Index() {
   const [editingWalletName, setEditingWalletName] = useState("");
   const [editingWalletOpening, setEditingWalletOpening] = useState("");
   const [walletFormError, setWalletFormError] = useState("");
+  const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null);
+  const [moveToAccountId, setMoveToAccountId] = useState<string>("");
+  const [linkedChoice, setLinkedChoice] = useState<"relink" | "delete">("relink");
+  const [deletingMethodId, setDeletingMethodId] = useState<string | null>(null);
+  const [newMethodName, setNewMethodName] = useState("");
+  const [newMethodAccount, setNewMethodAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [editingMethodId, setEditingMethodId] = useState<string | null>(null);
+  const [editingMethodName, setEditingMethodName] = useState("");
+  const [editingMethodAccount, setEditingMethodAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [resetText, setResetText] = useState("");
+  const [resetAck, setResetAck] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
   // Saldo LSSRT do Perfil STOIC
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [walletError, setWalletError] = useState(false);
@@ -170,10 +199,14 @@ export default function Index() {
   transactionsRef.current = transactions;
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   categoriesRef.current = categoriesList;
-  const walletsRef = useRef<Wallet[]>(DEFAULT_WALLETS);
+  const walletsRef = useRef<Account[]>(DEFAULT_ACCOUNTS);
   walletsRef.current = walletsList;
   const transfersRef = useRef<Transfer[]>([]);
   transfersRef.current = transfers;
+  const methodsRef = useRef<PaymentMethod[]>(DEFAULT_METHODS);
+  methodsRef.current = methodsList;
+  const resetAtRef = useRef<string | null>(null);
+  resetAtRef.current = resetAt;
 
   // Sync JSON (stoic.save/load): getData le do AsyncStorage na hora de
   // subir, entao o flush tardio (debounce, voltar ao app, logar)
@@ -188,7 +221,9 @@ export default function Index() {
     loadCashData().then((saved) => {
       setTransactions(saved.transactions);
       setCategoriesList(saved.categories);
-      setWalletsList(saved.wallets);
+      setWalletsList(saved.accounts);
+      setMethodsList(saved.methods);
+      setResetAt(saved.resetAt);
       setTransfers(saved.transfers);
       setLoaded(true);
     });
@@ -199,7 +234,9 @@ export default function Index() {
       const clean = sanitizeCashData(next);
       setTransactions(clean.transactions);
       setCategoriesList(clean.categories);
-      setWalletsList(clean.wallets);
+      setWalletsList(clean.accounts);
+      setMethodsList(clean.methods);
+      setResetAt(clean.resetAt);
       setTransfers(clean.transfers);
       void saveCashData(clean);
       if (sync) {
@@ -218,8 +255,11 @@ export default function Index() {
           version: 1,
           transactions: sortTransactions(next),
           categories: categoriesRef.current,
+          accounts: walletsRef.current,
+          methods: methodsRef.current,
           wallets: walletsRef.current,
           transfers: transfersRef.current,
+          resetAt: resetAtRef.current,
         },
         sync,
       );
@@ -234,20 +274,22 @@ export default function Index() {
     return new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
   }, [monthOffset]);
   const filteredTransactions = useMemo(
-    () => walletFilter === "all" ? transactions : transactions.filter((tx) => tx.wallet === walletFilter),
-    [transactions, walletFilter],
+    () => transactions.filter((tx) =>
+      (walletFilter === "all" || tx.accountId === walletFilter) &&
+      (methodFilter === "all" || tx.methodId === methodFilter)),
+    [transactions, walletFilter, methodFilter],
   );
   const totals = useMemo(
     () => monthTotals(filteredTransactions, selectedMonth),
     [filteredTransactions, selectedMonth],
   );
   const balances = useMemo(
-    () => walletBalances({ wallets: walletsList, transactions, transfers }),
+    () => accountBalances({ accounts: walletsList, transactions, transfers }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
     [walletsList, transactions, transfers],
   );
   const currentBalance = useMemo(
     () => walletFilter === "all"
-      ? totalCashBalanceCents({ wallets: walletsList, transactions, transfers })
+      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers })
       : balances.find((row) => row.wallet.id === walletFilter)?.balanceCents ?? 0,
     [walletFilter, walletsList, transactions, transfers, balances],
   );
@@ -278,6 +320,7 @@ export default function Index() {
     [monthTransactions, monthTransfers],
   );
   const activeWallets = walletsList.filter((w) => !w.archived);
+  const activeMethods = methodsList.filter((m) => !m.archived && activeWallets.some((a) => a.id === m.accountId));
   const chartMax = Math.max(
     1,
     ...series.flatMap((point) => [point.inCents, point.outCents]),
@@ -334,12 +377,26 @@ export default function Index() {
     [walletsList, t],
   );
 
+  const methodLabel = useCallback(
+    (item: PaymentMethod | string | null, snapshot?: string | null): string => {
+      if (snapshot) return snapshot;
+      const found = typeof item === "string" ? methodsList.find((m) => m.id === item) : item;
+      if (found?.name) return found.name;
+      const id = found?.id ?? (item as string | null);
+      return id && isBuiltinWalletId(id) ? t.wallets[id] : (id ?? "");
+    },
+    [methodsList, t],
+  );
+
   const currentData = (): Required<CashData> => ({
     version: 1,
     transactions: transactionsRef.current,
     categories: categoriesRef.current,
+    accounts: walletsRef.current,
+    methods: methodsRef.current,
     wallets: walletsRef.current,
     transfers: transfersRef.current,
+    resetAt: resetAtRef.current,
   });
 
   const handleCreateCategory = () => {
@@ -402,33 +459,106 @@ export default function Index() {
   const handleCreateWallet = () => {
     const name = newWalletName.trim();
     if (!name) return setWalletFormError(t.invalidWallet);
-    if (walletNameTaken(walletsRef.current, name, undefined, walletLabel)) return setWalletFormError(t.walletExists);
+    if (walletNameTaken(walletsRef.current, name, undefined, walletLabel)) return setWalletFormError(t.accountExists);
     const opening = parseSignedAmountToCents(newWalletOpening);
     if (opening === null) return setWalletFormError(t.invalidOpening);
-    const created = makeWallet(name, opening);
-    applyData({ ...currentData(), wallets: [...walletsRef.current, created] });
-    setNewWalletName(""); setNewWalletOpening(""); setWalletFormError(""); setSelectedWallet(created.id);
+    const created = makeAccount(name, opening);
+    applyData({ ...currentData(), accounts: [...walletsRef.current, created] });
+    setNewWalletName(""); setNewWalletOpening(""); setWalletFormError(""); setSelectedAccount(created.id);
   };
   const handleSaveWallet = (id: string) => {
     const name = editingWalletName.trim();
     if (!name) return setWalletFormError(t.invalidWallet);
-    if (walletNameTaken(walletsRef.current, name, id, walletLabel)) return setWalletFormError(t.walletExists);
+    if (walletNameTaken(walletsRef.current, name, id, walletLabel)) return setWalletFormError(t.accountExists);
     const opening = parseSignedAmountToCents(editingWalletOpening);
     if (opening === null) return setWalletFormError(t.invalidOpening);
-    applyData({ ...currentData(), wallets: setWalletOpeningBalance(renameWallet(walletsRef.current, id, name), id, opening) });
+    applyData({ ...currentData(), accounts: setWalletOpeningBalance(renameWallet(walletsRef.current, id, name), id, opening) });
     setEditingWalletId(null); setWalletFormError("");
   };
   const handleMoveWallet = (id: string, direction: -1 | 1) => {
-    applyData({ ...currentData(), wallets: moveWallet(walletsRef.current, id, direction) });
+    applyData({ ...currentData(), accounts: moveWallet(walletsRef.current, id, direction) });
   };
   const handleArchiveWallet = (item: Wallet) => {
     const next = setWalletArchived(walletsRef.current, item.id, !item.archived);
-    applyData({ ...currentData(), wallets: next });
-    if (!item.archived && selectedWallet === item.id) {
+    applyData({ ...currentData(), accounts: next });
+    if (!item.archived && selectedAccount === item.id) {
       const fallback = next.find((w) => !w.archived);
-      if (fallback) setSelectedWallet(fallback.id);
+      if (fallback) setSelectedAccount(fallback.id);
     }
     if (!item.archived && walletFilter === item.id) setWalletFilter("all");
+  };
+
+
+  const handleDeleteAccount = () => {
+    if (!deletingAccountId) return;
+    if (walletsRef.current.length <= 1) { setWalletFormError(t.lastAccount); return; }
+    const next = deleteAccount(currentData(), deletingAccountId, moveToAccountId, linkedChoice, methodLabel);
+    applyData(next);
+    if (walletFilter === deletingAccountId) setWalletFilter("all");
+    if (selectedAccount === deletingAccountId) setSelectedAccount(moveToAccountId);
+    if (fromWallet === deletingAccountId) setFromWallet(moveToAccountId);
+    if (toWallet === deletingAccountId) setToWallet(moveToAccountId);
+    setDeletingAccountId(null); setEditingWalletId(null); setWalletFormError("");
+  };
+  const handleCreateMethod = () => {
+    const name = newMethodName.trim();
+    if (!name) return setWalletFormError(t.invalidMethod);
+    if (methodNameTaken(methodsRef.current, name, undefined, methodLabel)) return setWalletFormError(t.methodExists);
+    const accountId = walletsRef.current.some((a) => a.id === newMethodAccount) ? newMethodAccount : walletsRef.current[0]?.id;
+    if (!accountId) return setWalletFormError(t.invalidAccount);
+    const created = makeMethod(name, accountId);
+    applyData({ ...currentData(), methods: [...methodsRef.current, created] });
+    setNewMethodName(""); setWalletFormError(""); setSelectedMethod(created.id);
+  };
+  const handleSaveMethod = (id: string) => {
+    const name = editingMethodName.trim();
+    if (!name) return setWalletFormError(t.invalidMethod);
+    if (methodNameTaken(methodsRef.current, name, id, methodLabel)) return setWalletFormError(t.methodExists);
+    applyData({ ...currentData(), methods: setMethodAccount(renameMethod(methodsRef.current, id, name), id, editingMethodAccount) });
+    setEditingMethodId(null); setWalletFormError("");
+  };
+  const handleMoveMethod = (id: string, direction: -1 | 1) => {
+    applyData({ ...currentData(), methods: moveMethod(methodsRef.current, id, direction) });
+  };
+  const handleArchiveMethod = (item: PaymentMethod) => {
+    applyData({ ...currentData(), methods: setMethodArchived(methodsRef.current, item.id, !item.archived) });
+  };
+  const handleDeleteMethod = () => {
+    if (!deletingMethodId) return;
+    const item = methodsRef.current.find((m) => m.id === deletingMethodId);
+    applyData(deleteMethod(currentData(), deletingMethodId, item ? methodLabel(item) : deletingMethodId));
+    if (selectedMethod === deletingMethodId) setSelectedMethod(null);
+    if (methodFilter === deletingMethodId) setMethodFilter("all");
+    setDeletingMethodId(null); setEditingMethodId(null); setWalletFormError("");
+  };
+  const handleExportBackup = async () => {
+    const json = JSON.stringify(currentData(), null, 2);
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = "cash-commit-backup.json"; a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    try {
+      const FileSystem = await import("expo-file-system");
+      const Sharing = await import("expo-sharing");
+      const file = new FileSystem.File(FileSystem.Paths.cache, "cash-commit-backup.json");
+      file.create({ overwrite: true });
+      file.write(json);
+      await Sharing.shareAsync(file.uri, { mimeType: "application/json" });
+    } catch { /* sem compartilhamento neste aparelho */ }
+  };
+  const handleReset = async () => {
+    if (resetText.trim().toUpperCase() !== "RESET" || !resetAck) return;
+    const clean = resetCashData();
+    applyData(clean);
+    setWalletFilter("all"); setMethodFilter("all");
+    setSelectedMethod("cash"); setSelectedAccount(DEFAULT_WALLET_ID);
+    setFromWallet("bank"); setToWallet(DEFAULT_WALLET_ID);
+    setMonthOffset(0); setResetText(""); setResetAck(false); setResetDone(true);
+    // Sobe ja, para outro aparelho receber o reset e nao ressuscitar.
+    try { await stoicData.flush(); } catch { /* fica pendente e sobe depois */ }
   };
 
   const refreshWallet = useCallback(async () => {
@@ -478,11 +608,13 @@ export default function Index() {
       return;
     }
     if (type === "transfer") {
-      if (fromWallet === toWallet) { setFormError(t.sameWallet); return; }
-      const tr = makeTransfer({ amountCents, fromWallet, toWallet, description });
+      if (fromWallet === toWallet) { setFormError(t.sameAccount); return; }
+      const tr = makeTransfer({ amountCents, fromAccountId: fromWallet, toAccountId: toWallet, description });
       applyData({ ...currentData(), transfers: [tr, ...transfersRef.current] });
     } else {
-      const tx = makeTransaction({ amountCents, type, description, category, wallet: selectedWallet });
+      const method = activeMethods.find((m) => m.id === selectedMethod) ?? null;
+      const accountId = method?.accountId ?? (activeWallets.some((a) => a.id === selectedAccount) ? selectedAccount : activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
+      const tx = makeTransaction({ amountCents, type, description, category, accountId, methodId: method?.id ?? null, methodName: method ? methodLabel(method) : null });
       applyTransactions([tx, ...transactionsRef.current]);
     }
     setAmount("");
@@ -524,6 +656,16 @@ export default function Index() {
   const handleConflictKeep = async () => {
     await stoicData.resolveConflict("local", currentData());
   };
+
+  // Reset de outro aparelho vence: aplica sem perguntar, para os
+  // dados antigos daqui nao ressuscitarem por cima do reset.
+  useEffect(() => {
+    const remoteReset = (conflict?.remote.data as CashData | undefined)?.resetAt;
+    if (remoteReset && (!resetAtRef.current || Date.parse(remoteReset) > Date.parse(resetAtRef.current))) {
+      void handleConflictLoad();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conflict]);
 
   const formatDate = (iso: string) =>
     new Intl.DateTimeFormat(HTML_LANG[language], {
@@ -571,14 +713,14 @@ accessibilityLabel={t.menu}
           <Text style={styles.balance}>
             {formatMoney(currentBalance, language)}
           </Text>
-          <Text style={styles.label}>{t.byWallet}</Text>
+          <Text style={styles.label}>{t.byAccount}</Text>
           <View style={styles.chips}>
             <FeedbackPressable
               style={[styles.chip, walletFilter === "all" && styles.btnPrimary]}
               onPress={() => setWalletFilter("all")}
             >
               <Text style={walletFilter === "all" ? styles.btnPrimaryText : styles.btnText}>
-                {t.allWallets} · {formatMoney(totalCashBalanceCents({ wallets: walletsList, transactions, transfers }), language)}
+                {t.allWallets} · {formatMoney(totalCashBalanceCents({ accounts: walletsList, transactions, transfers }), language)}
               </Text>
             </FeedbackPressable>
             {balances.map(({ wallet: item, balanceCents }) => (
@@ -593,6 +735,21 @@ accessibilityLabel={t.menu}
               </FeedbackPressable>
             ))}
           </View>
+          {methodsList.length > 0 ? (
+            <>
+              <Text style={styles.label}>{t.methods}</Text>
+              <View style={styles.chips}>
+                <FeedbackPressable style={[styles.chip, methodFilter === "all" && styles.btnPrimary]} onPress={() => setMethodFilter("all")}>
+                  <Text style={methodFilter === "all" ? styles.btnPrimaryText : styles.btnText}>{t.allAccounts}</Text>
+                </FeedbackPressable>
+                {methodsList.map((item) => (
+                  <FeedbackPressable key={item.id} style={[styles.chip, methodFilter === item.id && styles.btnPrimary]} onPress={() => setMethodFilter(methodFilter === item.id ? "all" : item.id)}>
+                    <Text style={methodFilter === item.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(item)} → {walletLabel(item.accountId)}</Text>
+                  </FeedbackPressable>
+                ))}
+              </View>
+            </>
+          ) : null}
           <View style={styles.monthNav}>
             <FeedbackPressable
               style={styles.smallBtn}
@@ -771,7 +928,7 @@ accessibilityLabel={t.menu}
                   {item.tx.description || categoryLabel(item.tx.category)}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {categoryLabel(item.tx.category)} · {walletLabel(item.tx.wallet)} · {formatDate(item.tx.createdAt)}
+                  {categoryLabel(item.tx.category)}{item.tx.methodId ? ` · ${methodLabel(item.tx.methodId, item.tx.methodName)}` : ""} · {walletLabel(item.tx.accountId)} · {formatDate(item.tx.createdAt)}
                 </Text>
               </View>
               <Text style={styles.txAmount}>
@@ -793,7 +950,7 @@ accessibilityLabel={t.menu}
                   {item.tr.description || t.transfer}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {t.transfer}: {walletLabel(item.tr.fromWallet)} → {walletLabel(item.tr.toWallet)} · {formatDate(item.tr.createdAt)}
+                  {t.transfer}: {walletLabel(item.tr.fromAccountId)} → {walletLabel(item.tr.toAccountId)} · {formatDate(item.tr.createdAt)}
                 </Text>
               </View>
               <Text style={styles.txAmount}>
@@ -890,11 +1047,16 @@ accessibilityLabel={t.menu}
               <>
                 <Text style={styles.label}>{t.wallet}</Text>
                 <View style={styles.chips}>
-                  {activeWallets.map((option) => (
-                    <FeedbackPressable key={option.id} style={[styles.chip, selectedWallet === option.id && styles.btnPrimary]} onPress={() => setSelectedWallet(option.id)}>
-                      <Text style={selectedWallet === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                  {activeMethods.map((option) => (
+                    <FeedbackPressable key={option.id} style={[styles.chip, selectedMethod === option.id && styles.btnPrimary]} onPress={() => setSelectedMethod(option.id)}>
+                      <Text style={selectedMethod === option.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(option)} → {walletLabel(option.accountId)}</Text>
                     </FeedbackPressable>
                   ))}
+                  {activeMethods.length === 0 ? activeWallets.map((option) => (
+                    <FeedbackPressable key={option.id} style={[styles.chip, selectedAccount === option.id && styles.btnPrimary]} onPress={() => { setSelectedAccount(option.id); setSelectedMethod(null); }}>
+                      <Text style={selectedAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                    </FeedbackPressable>
+                  )) : null}
                 </View>
                 <Text style={styles.label}>{t.category}</Text>
                 <View style={styles.chips}>
@@ -1129,7 +1291,7 @@ accessibilityLabel={t.menu}
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* ── Modal: gerenciar formas de pagamento ── */}
+      {/* ── Modal: contas (saldo) e formas de pagamento (ligadas) ── */}
       <Modal
         visible={modal === "wallets"}
         transparent
@@ -1143,8 +1305,12 @@ accessibilityLabel={t.menu}
           <View style={styles.sheet}>
             <Text style={styles.sheetTitle}>{t.walletsManage}</Text>
             <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+              <Text style={styles.label}>{t.accounts}</Text>
+              <Text style={styles.txMeta}>{t.accountsHint}</Text>
               {balances.map(({ wallet: item, balanceCents }, index) => {
                 const editing = editingWalletId === item.id;
+                const count = transactions.filter((tx) => tx.accountId === item.id).length;
+                const linked = methodsList.filter((m) => m.accountId === item.id);
                 return (
                   <View key={item.id} style={styles.categoryManageRow}>
                     <View style={{ flex: 1 }}>
@@ -1166,6 +1332,7 @@ accessibilityLabel={t.menu}
                         setEditingWalletId(editing ? null : item.id);
                         setEditingWalletName(walletLabel(item));
                         setEditingWalletOpening((item.openingBalanceCents / 100).toFixed(2).replace(".", ","));
+                        setDeletingAccountId(null);
                         setWalletFormError("");
                       }}
                       accessibilityLabel={`${t.edit}: ${walletLabel(item)}`}
@@ -1174,8 +1341,8 @@ accessibilityLabel={t.menu}
                     </FeedbackPressable>
                     {editing ? (
                       <View style={styles.categoryEditBox}>
-                        <Text style={styles.label}>{t.walletName}</Text>
-                        <TextInput style={styles.input} value={editingWalletName} onChangeText={setEditingWalletName} placeholder={t.walletName} placeholderTextColor={colors.text} maxLength={40} />
+                        <Text style={styles.label}>{t.accountName}</Text>
+                        <TextInput style={styles.input} value={editingWalletName} onChangeText={setEditingWalletName} placeholder={t.accountName} placeholderTextColor={colors.text} maxLength={40} />
                         <Text style={styles.label}>{t.openingBalance}</Text>
                         <TextInput style={styles.input} value={editingWalletOpening} onChangeText={setEditingWalletOpening} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
                         <Text style={styles.txMeta}>{t.openingBalanceHint}</Text>
@@ -1187,18 +1354,152 @@ accessibilityLabel={t.menu}
                             <Text style={styles.btnText}>{item.archived ? t.unarchive : t.archive}</Text>
                           </FeedbackPressable>
                         </View>
+                        <FeedbackPressable
+                          style={[styles.btn, styles.menuBtn]}
+                          onPress={() => {
+                            if (walletsList.length <= 1) { setWalletFormError(t.lastAccount); return; }
+                            setDeletingAccountId(item.id);
+                            setMoveToAccountId(walletsList.find((a) => a.id !== item.id)?.id ?? "");
+                            setLinkedChoice("relink");
+                            setWalletFormError("");
+                          }}
+                        >
+                          <Text style={styles.btnText}>{t.deleteAccount}</Text>
+                        </FeedbackPressable>
+                        {deletingAccountId === item.id ? (
+                          <View style={styles.categoryDeleteBox}>
+                            <Text style={styles.bodyText}>{t.deleteAccountBody.replace("{count}", String(count))}</Text>
+                            <Text style={styles.label}>{t.moveTo}</Text>
+                            <View style={styles.chips}>
+                              {walletsList.filter((a) => a.id !== item.id).map((destination) => (
+                                <FeedbackPressable key={destination.id} style={[styles.chip, moveToAccountId === destination.id && styles.btnPrimary]} onPress={() => setMoveToAccountId(destination.id)}>
+                                  <Text style={moveToAccountId === destination.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(destination)}</Text>
+                                </FeedbackPressable>
+                              ))}
+                            </View>
+                            {linked.length > 0 ? (
+                              <>
+                                <Text style={styles.label}>{t.linkedMethodsChoice}: {linked.map((m) => methodLabel(m)).join(", ")}</Text>
+                                <View style={styles.chips}>
+                                  <FeedbackPressable style={[styles.chip, linkedChoice === "relink" && styles.btnPrimary]} onPress={() => setLinkedChoice("relink")}>
+                                    <Text style={linkedChoice === "relink" ? styles.btnPrimaryText : styles.btnText}>{t.relinkMethods}</Text>
+                                  </FeedbackPressable>
+                                  <FeedbackPressable style={[styles.chip, linkedChoice === "delete" && styles.btnPrimary]} onPress={() => setLinkedChoice("delete")}>
+                                    <Text style={linkedChoice === "delete" ? styles.btnPrimaryText : styles.btnText}>{t.deleteLinkedMethods}</Text>
+                                  </FeedbackPressable>
+                                </View>
+                              </>
+                            ) : null}
+                            <View style={styles.row}>
+                              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleDeleteAccount}>
+                                <Text style={styles.btnPrimaryText}>{t.confirmDelete}</Text>
+                              </FeedbackPressable>
+                              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setDeletingAccountId(null)}>
+                                <Text style={styles.btnText}>{t.cancel}</Text>
+                              </FeedbackPressable>
+                            </View>
+                          </View>
+                        ) : null}
                       </View>
                     ) : null}
                   </View>
                 );
               })}
-              <Text style={styles.label}>{t.newWallet}</Text>
-              <TextInput style={styles.input} value={newWalletName} onChangeText={setNewWalletName} placeholder={t.walletName} placeholderTextColor={colors.text} maxLength={40} />
+              <Text style={styles.label}>{t.newAccount}</Text>
+              <TextInput style={styles.input} value={newWalletName} onChangeText={setNewWalletName} placeholder={t.accountName} placeholderTextColor={colors.text} maxLength={40} />
               <Text style={styles.label}>{t.openingBalance}</Text>
               <TextInput style={styles.input} value={newWalletOpening} onChangeText={setNewWalletOpening} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" onSubmitEditing={handleCreateWallet} />
               <Text style={styles.txMeta}>{t.openingBalanceHint}</Text>
-              {walletFormError ? <Text style={styles.error}>{walletFormError}</Text> : null}
               <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn]} onPress={handleCreateWallet}>
+                <Text style={styles.btnPrimaryText}>{t.create}</Text>
+              </FeedbackPressable>
+
+              <Text style={styles.label}>{t.methods}</Text>
+              <Text style={styles.txMeta}>{t.methodsHint}</Text>
+              {methodsList.map((item, index) => {
+                const editing = editingMethodId === item.id;
+                const count = transactions.filter((tx) => tx.methodId === item.id).length;
+                return (
+                  <View key={item.id} style={styles.categoryManageRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.txDescription}>{methodLabel(item)}</Text>
+                      <Text style={styles.txMeta}>
+                        {t.linkedAccount}: {walletLabel(item.accountId)}
+                        {item.archived ? ` · ${t.archived}` : ""}
+                      </Text>
+                    </View>
+                    <FeedbackPressable style={styles.smallBtn} disabled={index === 0} onPress={() => handleMoveMethod(item.id, -1)} accessibilityLabel={`${t.moveUp}: ${methodLabel(item)}`}>
+                      <Text style={styles.smallBtnText}>[ ^ ]</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable style={styles.smallBtn} disabled={index === methodsList.length - 1} onPress={() => handleMoveMethod(item.id, 1)} accessibilityLabel={`${t.moveDown}: ${methodLabel(item)}`}>
+                      <Text style={styles.smallBtnText}>[ v ]</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable
+                      style={styles.smallBtn}
+                      onPress={() => {
+                        setEditingMethodId(editing ? null : item.id);
+                        setEditingMethodName(methodLabel(item));
+                        setEditingMethodAccount(item.accountId);
+                        setDeletingMethodId(null);
+                        setWalletFormError("");
+                      }}
+                      accessibilityLabel={`${t.edit}: ${methodLabel(item)}`}
+                    >
+                      <Text style={styles.smallBtnText}>[ {t.edit} ]</Text>
+                    </FeedbackPressable>
+                    {editing ? (
+                      <View style={styles.categoryEditBox}>
+                        <Text style={styles.label}>{t.methodName}</Text>
+                        <TextInput style={styles.input} value={editingMethodName} onChangeText={setEditingMethodName} placeholder={t.methodName} placeholderTextColor={colors.text} maxLength={40} />
+                        <Text style={styles.label}>{t.linkedAccount}</Text>
+                        <View style={styles.chips}>
+                          {walletsList.map((account) => (
+                            <FeedbackPressable key={account.id} style={[styles.chip, editingMethodAccount === account.id && styles.btnPrimary]} onPress={() => setEditingMethodAccount(account.id)}>
+                              <Text style={editingMethodAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(account)}</Text>
+                            </FeedbackPressable>
+                          ))}
+                        </View>
+                        <View style={styles.row}>
+                          <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={() => handleSaveMethod(item.id)}>
+                            <Text style={styles.btnPrimaryText}>{t.saveCategory}</Text>
+                          </FeedbackPressable>
+                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => handleArchiveMethod(item)}>
+                            <Text style={styles.btnText}>{item.archived ? t.unarchive : t.archive}</Text>
+                          </FeedbackPressable>
+                        </View>
+                        <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={() => setDeletingMethodId(item.id)}>
+                          <Text style={styles.btnText}>{t.deleteMethod}</Text>
+                        </FeedbackPressable>
+                        {deletingMethodId === item.id ? (
+                          <View style={styles.categoryDeleteBox}>
+                            <Text style={styles.bodyText}>{t.deleteMethodBody.replace("{count}", String(count))}</Text>
+                            <View style={styles.row}>
+                              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleDeleteMethod}>
+                                <Text style={styles.btnPrimaryText}>{t.confirmDelete}</Text>
+                              </FeedbackPressable>
+                              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setDeletingMethodId(null)}>
+                                <Text style={styles.btnText}>{t.cancel}</Text>
+                              </FeedbackPressable>
+                            </View>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+              <Text style={styles.label}>{t.newMethod}</Text>
+              <TextInput style={styles.input} value={newMethodName} onChangeText={setNewMethodName} placeholder={t.methodName} placeholderTextColor={colors.text} maxLength={40} />
+              <Text style={styles.label}>{t.linkedAccount}</Text>
+              <View style={styles.chips}>
+                {walletsList.map((account) => (
+                  <FeedbackPressable key={account.id} style={[styles.chip, newMethodAccount === account.id && styles.btnPrimary]} onPress={() => setNewMethodAccount(account.id)}>
+                    <Text style={newMethodAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(account)}</Text>
+                  </FeedbackPressable>
+                ))}
+              </View>
+              {walletFormError ? <Text style={styles.error}>{walletFormError}</Text> : null}
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn]} onPress={handleCreateMethod}>
                 <Text style={styles.btnPrimaryText}>{t.create}</Text>
               </FeedbackPressable>
             </ScrollView>
@@ -1277,6 +1578,13 @@ accessibilityLabel={t.menu}
               <Text style={styles.btnText}>{t.categoriesManage}</Text>
             </FeedbackPressable>
 
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => { setResetDone(false); setModal("reset"); }}
+            >
+              <Text style={styles.btnText}>{t.reset}</Text>
+            </FeedbackPressable>
+
             {/* Entrada unica STOIC Profile, mesma pagina do
                 HIDRATE.SE e do CALC. */}
             <FeedbackPressable
@@ -1295,6 +1603,58 @@ accessibilityLabel="STOIC Profile"
             </FeedbackPressable>
           </View>
         </View>
+      </Modal>
+
+      {/* ── Modal: resetar o Cash Commit ── */}
+      <Modal
+        visible={modal === "reset"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.reset}</Text>
+            <Text style={styles.bodyText}>{t.resetBody}</Text>
+            <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={handleExportBackup}>
+              <Text style={styles.btnText}>{t.exportBackup}</Text>
+            </FeedbackPressable>
+            <Text style={styles.label}>{t.resetConfirmLabel}</Text>
+            <TextInput
+              style={styles.input}
+              value={resetText}
+              onChangeText={setResetText}
+              placeholder="RESET"
+              placeholderTextColor={colors.text}
+              autoCapitalize="characters"
+            />
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn, resetAck && styles.btnPrimary]}
+              onPress={() => setResetAck((v) => !v)}
+              accessibilityState={{ checked: resetAck }}
+            >
+              <Text style={resetAck ? styles.btnPrimaryText : styles.btnText}>
+                {resetAck ? "[x] " : "[ ] "}{t.resetAck}
+              </Text>
+            </FeedbackPressable>
+            {resetDone ? <Text style={styles.bodyText}>{t.resetDone}</Text> : null}
+            <View style={styles.row}>
+              <FeedbackPressable
+                style={[styles.btn, styles.btnPrimary, styles.flexBtn]}
+                disabled={resetText.trim().toUpperCase() !== "RESET" || !resetAck}
+                onPress={handleReset}
+              >
+                <Text style={styles.btnPrimaryText}>{t.confirmReset}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setModal(null)}>
+                <Text style={styles.btnText}>{t.cancel}</Text>
+              </FeedbackPressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* STOIC Profile: mesma pagina do HIDRATE.SE e do CALC.

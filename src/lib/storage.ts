@@ -15,14 +15,20 @@ const TRANSACTIONS_KEY = "@cash-commit/transactions:v1";
 const CATEGORIES_KEY = "@cash-commit/categories:v1";
 const WALLETS_KEY = "@cash-commit/wallets:v1";
 const TRANSFERS_KEY = "@cash-commit/transfers:v1";
+const ACCOUNTS_KEY = "@cash-commit/accounts:v1";
+const METHODS_KEY = "@cash-commit/methods:v1";
+const RESET_KEY = "@cash-commit/reset-at:v1";
 
 export async function loadCashData(): Promise<Required<CashData>> {
   try {
-    const [rawTx, rawCat, rawWallets, rawTransfers] = await Promise.all([
+    const [rawTx, rawCat, rawWallets, rawTransfers, rawAccounts, rawMethods, rawReset] = await Promise.all([
       AsyncStorage.getItem(TRANSACTIONS_KEY),
       AsyncStorage.getItem(CATEGORIES_KEY),
       AsyncStorage.getItem(WALLETS_KEY),
       AsyncStorage.getItem(TRANSFERS_KEY),
+      AsyncStorage.getItem(ACCOUNTS_KEY),
+      AsyncStorage.getItem(METHODS_KEY),
+      AsyncStorage.getItem(RESET_KEY),
     ]);
     return sanitizeCashData({
       version: 1,
@@ -30,6 +36,9 @@ export async function loadCashData(): Promise<Required<CashData>> {
       categories: rawCat ? JSON.parse(rawCat) : undefined,
       wallets: rawWallets ? JSON.parse(rawWallets) : undefined,
       transfers: rawTransfers ? JSON.parse(rawTransfers) : undefined,
+      accounts: rawAccounts ? JSON.parse(rawAccounts) : undefined,
+      methods: rawMethods ? JSON.parse(rawMethods) : undefined,
+      resetAt: rawReset ? JSON.parse(rawReset) : undefined,
     });
   } catch {
     return sanitizeCashData(null);
@@ -43,6 +52,9 @@ export async function saveCashData(data: Required<CashData>): Promise<void> {
     [CATEGORIES_KEY, JSON.stringify(clean.categories)],
     [WALLETS_KEY, JSON.stringify(clean.wallets)],
     [TRANSFERS_KEY, JSON.stringify(clean.transfers)],
+    [ACCOUNTS_KEY, JSON.stringify(clean.accounts)],
+    [METHODS_KEY, JSON.stringify(clean.methods)],
+    [RESET_KEY, JSON.stringify(clean.resetAt)],
   ]).catch(() => {});
 }
 
