@@ -36,19 +36,22 @@ import {
   oldestStoicMessageId,
   totalStoicUnread,
 } from "../chatLogic";
+import { kitTranslateMessage, stoicLocale, type StoicLanguage } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { StoicChatGroup, StoicConversation, StoicMessage } from "../types";
 import { pickAnyFile, saveDownloadedFile } from "../keyFile";
 import { StoicCrown } from "./StoicCrown";
+import { StoicName, StoicVerifiedBadge } from "./StoicVerified";
 import { StoicAvatar } from "./StoicFriends";
 import { StoicButton } from "./StoicButton";
 
-export type StoicChatLanguage = "pt" | "en";
+/** Os 7 idiomas do HIDRATE.SE (pt/en/es/de/it/ja/he). */
+export type StoicChatLanguage = StoicLanguage;
 
 export type StoicChatProps = {
-  /** Idioma dos textos do chat. Padrao "pt" (os outros componentes do
-   *  kit sao so PT; o app passa o idioma dele aqui). */
+  /** Idioma dos textos do chat. Sem isto, o do StoicProvider
+   *  (padrao portugues). */
   language?: StoicChatLanguage;
   /** Abre direto na conversa com este username (ex.: toque num amigo
    *  fora do chat). So vale na montagem; voltar nao reabre sozinho. */
@@ -124,6 +127,146 @@ const strings = {
     pushOn: "Notifications enabled on this device.",
     pushError: "Could not enable notifications.",
   },
+  es: {
+    signIn: "Entra con tu clave STOIC para conversar.",
+    back: "volver",
+    send: "enviar",
+    sending: "enviando...",
+    placeholder: "escribe un mensaje...",
+    empty: "Aún no hay conversaciones. Agrega amigos en la pestaña Amigos de la cuenta STOIC.",
+    noMessages: "Aún no hay mensajes. ¡Di hola!",
+    error: "No pude cargar. Inténtalo de nuevo.",
+    sendError: "No pude enviar. Inténtalo de nuevo.",
+    retry: "intentar de nuevo",
+    you: "Tú: ",
+    loadingOlder: "cargando mensajes antiguos...",
+    unreadLabel: (n: number) => "{n} no leídos".replace("{n}", String(n)),
+    conversationLabel: (name: string) => "Conversación con {name}".replace("{name}", name),
+    newGroup: "[ + nuevo grupo ]",
+    groupName: "Nombre del grupo",
+    createGroup: "Crear grupo",
+    pickFriends: "Elige los amigos del grupo:",
+    cancel: "cancelar",
+    attach: "[ adjuntar ]",
+    attaching: "enviando archivo...",
+    members: (n: number) => "{n} participantes".replace("{n}", String(n)),
+    download: "descargar",
+    enablePush: "[ activar notificaciones ]",
+    pushOn: "Notificaciones activadas en este dispositivo.",
+    pushError: "No pude activar las notificaciones.",
+  },
+  de: {
+    signIn: "Melde dich mit deinem STOIC-Schlüssel an, um zu chatten.",
+    back: "zurück",
+    send: "senden",
+    sending: "senden...",
+    placeholder: "schreib eine Nachricht...",
+    empty: "Noch keine Unterhaltungen. Füge Freunde im Tab Freunde des STOIC-Kontos hinzu.",
+    noMessages: "Noch keine Nachrichten. Sag Hallo!",
+    error: "Laden nicht möglich. Versuche es erneut.",
+    sendError: "Senden nicht möglich. Versuche es erneut.",
+    retry: "erneut versuchen",
+    you: "Du: ",
+    loadingOlder: "ältere Nachrichten laden...",
+    unreadLabel: (n: number) => "{n} ungelesen".replace("{n}", String(n)),
+    conversationLabel: (name: string) => "Chat mit {name}".replace("{name}", name),
+    newGroup: "[ + neue Gruppe ]",
+    groupName: "Gruppenname",
+    createGroup: "Gruppe erstellen",
+    pickFriends: "Wähle die Freunde der Gruppe:",
+    cancel: "abbrechen",
+    attach: "[ anhängen ]",
+    attaching: "Datei senden...",
+    members: (n: number) => "{n} Teilnehmer".replace("{n}", String(n)),
+    download: "herunterladen",
+    enablePush: "[ Benachrichtigungen aktivieren ]",
+    pushOn: "Benachrichtigungen auf diesem Gerät aktiviert.",
+    pushError: "Benachrichtigungen konnten nicht aktiviert werden.",
+  },
+  it: {
+    signIn: "Accedi con la tua chiave STOIC per chattare.",
+    back: "indietro",
+    send: "invia",
+    sending: "invio...",
+    placeholder: "scrivi un messaggio...",
+    empty: "Nessuna conversazione. Aggiungi amici nella scheda Amici dell'account STOIC.",
+    noMessages: "Nessun messaggio. Di' ciao!",
+    error: "Non sono riuscito a caricare. Riprova.",
+    sendError: "Non sono riuscito a inviare. Riprova.",
+    retry: "riprova",
+    you: "Tu: ",
+    loadingOlder: "caricamento messaggi vecchi...",
+    unreadLabel: (n: number) => "{n} non letti".replace("{n}", String(n)),
+    conversationLabel: (name: string) => "Conversazione con {name}".replace("{name}", name),
+    newGroup: "[ + nuovo gruppo ]",
+    groupName: "Nome del gruppo",
+    createGroup: "Crea gruppo",
+    pickFriends: "Scegli gli amici del gruppo:",
+    cancel: "annulla",
+    attach: "[ allega ]",
+    attaching: "invio file...",
+    members: (n: number) => "{n} partecipanti".replace("{n}", String(n)),
+    download: "scarica",
+    enablePush: "[ attiva notifiche ]",
+    pushOn: "Notifiche attivate su questo dispositivo.",
+    pushError: "Non sono riuscito ad attivare le notifiche.",
+  },
+  ja: {
+    signIn: "チャットするにはSTOICキーでログインしてください。",
+    back: "戻る",
+    send: "送信",
+    sending: "送信中...",
+    placeholder: "メッセージを書く...",
+    empty: "まだ会話がありません。STOICアカウントの友達タブで友達を追加してください。",
+    noMessages: "まだメッセージがありません。挨拶してみましょう！",
+    error: "読み込めませんでした。もう一度お試しください。",
+    sendError: "送信できませんでした。もう一度お試しください。",
+    retry: "もう一度試す",
+    you: "あなた：",
+    loadingOlder: "古いメッセージを読み込み中...",
+    unreadLabel: (n: number) => "未読{n}件".replace("{n}", String(n)),
+    conversationLabel: (name: string) => "{name}との会話".replace("{name}", name),
+    newGroup: "[ + 新しいグループ ]",
+    groupName: "グループ名",
+    createGroup: "グループを作成",
+    pickFriends: "グループの友達を選んでください：",
+    cancel: "キャンセル",
+    attach: "[ 添付 ]",
+    attaching: "ファイルを送信中...",
+    members: (n: number) => "参加者{n}人".replace("{n}", String(n)),
+    download: "ダウンロード",
+    enablePush: "[ 通知を有効にする ]",
+    pushOn: "この端末で通知が有効になりました。",
+    pushError: "通知を有効にできませんでした。",
+  },
+  he: {
+    signIn: "היכנסו עם מפתח STOIC כדי לשוחח.",
+    back: "חזרה",
+    send: "שליחה",
+    sending: "שולח...",
+    placeholder: "כתבו הודעה...",
+    empty: "אין שיחות עדיין. הוסיפו חברים בלשונית החברים של חשבון STOIC.",
+    noMessages: "אין הודעות עדיין. אמרו שלום!",
+    error: "לא הצלחתי לטעון. נסו שוב.",
+    sendError: "לא הצלחתי לשלוח. נסו שוב.",
+    retry: "נסו שוב",
+    you: "אתם: ",
+    loadingOlder: "טוען הודעות ישנות...",
+    unreadLabel: (n: number) => "{n} לא נקראו".replace("{n}", String(n)),
+    conversationLabel: (name: string) => "שיחה עם {name}".replace("{name}", name),
+    newGroup: "[ + קבוצה חדשה ]",
+    groupName: "שם הקבוצה",
+    createGroup: "יצירת קבוצה",
+    pickFriends: "בחרו את חברי הקבוצה:",
+    cancel: "ביטול",
+    attach: "[ צירוף ]",
+    attaching: "שולח קובץ...",
+    members: (n: number) => "{n} משתתפים".replace("{n}", String(n)),
+    download: "הורדה",
+    enablePush: "[ הפעלת התראות ]",
+    pushOn: "ההתראות הופעלו במכשיר זה.",
+    pushError: "לא הצלחתי להפעיל את ההתראות.",
+  },
 } as const;
 
 /** Total de nao lidas sem montar o chat (badge no menu do app).
@@ -198,7 +341,7 @@ function useWebKeyboardInset(): number {
 function formatMessageTime(iso: string, language: StoicChatLanguage): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const locale = language === "en" ? "en-US" : "pt-BR";
+  const locale = stoicLocale(language);
   const time = date.toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
@@ -217,7 +360,7 @@ function formatMessageTime(iso: string, language: StoicChatLanguage): string {
 }
 
 export function StoicChat({
-  language = "pt",
+  language: languageProp,
   initialUsername,
   pollIntervalMs = 5000,
   onUnreadChange,
@@ -225,7 +368,8 @@ export function StoicChat({
   signedOutContent,
   style,
 }: StoicChatProps) {
-  const { client, username, signedIn, ready } = useStoic();
+  const { client, username, signedIn, ready, language: providerLanguage } = useStoic();
+  const language = languageProp ?? providerLanguage;
   const { colors, spacing, radius, typography, fontFamily } = useStoicTheme();
   const t = strings[language];
   const webKeyboardInset = useWebKeyboardInset();
@@ -415,7 +559,7 @@ export function StoicChat({
       await loadConversations();
       openGroupConversation(group);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.sendError);
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : t.sendError));
     } finally { setSending(false); }
   }
 
@@ -437,7 +581,7 @@ export function StoicChat({
       nearBottomRef.current = true;
       void loadConversations();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.sendError);
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : t.sendError));
     } finally { setAttaching(false); }
   }
 
@@ -664,6 +808,7 @@ export function StoicChat({
                 </Text>
               ) : null}
             </Text>
+            {open ? <StoicVerifiedBadge verified={open.verified} verifiedUntil={open.verifiedUntil} language={language} /> : null}
             {open?.isAdmin ? <StoicCrown /> : null}
             </View>
           </Pressable>
@@ -742,12 +887,17 @@ export function StoicChat({
                   ]}
                 >
                   {openGroup && !item.mine ? (
-                    <Text style={{
-                      color: colors.textSecondary, fontFamily,
-                      fontSize: typography.caption, fontWeight: "bold",
-                    }}>
-                      {item.senderDisplayName ?? item.senderUsername ?? ""}
-                    </Text>
+                    <StoicName
+                      name={item.senderDisplayName ?? item.senderUsername ?? ""}
+                      verified={item.senderVerified ?? item.verified}
+                      verifiedUntil={item.senderVerifiedUntil ?? item.verifiedUntil}
+                      badgeSize={13}
+                      language={language}
+                      textStyle={{
+                        color: colors.textSecondary, fontFamily,
+                        fontSize: typography.caption, fontWeight: "bold",
+                      }}
+                    />
                   ) : null}
                   {item.text ? (
                   <Text
@@ -912,9 +1062,11 @@ export function StoicChat({
                           borderRadius: radius.md, padding: spacing.sm,
                         })}
                       >
-                        <Text style={text}>
-                          {`${picked ? "[x]" : "[ ]"} ${friend.displayName ?? friend.username} @${friend.username}`}
-                        </Text>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <Text style={text}>{picked ? "[x]" : "[ ]"}</Text>
+                          <StoicName name={friend.displayName ?? friend.username} verified={friend.verified} verifiedUntil={friend.verifiedUntil} textStyle={text} language={language} />
+                          <Text style={text}>{"@" + friend.username}</Text>
+                        </View>
                       </Pressable>
                     );
                   })}
@@ -1027,6 +1179,7 @@ export function StoicChat({
                     >
                       {name}
                     </Text>
+                    <StoicVerifiedBadge verified={item.verified} verifiedUntil={item.verifiedUntil} language={language} />
                     {item.isAdmin ? <StoicCrown /> : null}
                   </View>
                   <Text

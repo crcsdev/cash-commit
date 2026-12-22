@@ -9,6 +9,10 @@ export type StoicUser = {
   status?: string | null;
   hasAvatar?: boolean;
   isAdmin?: boolean;
+  isKingFriend?: boolean;
+  verified?: boolean;
+  verifiedUntil?: string | null;
+  category?: string;
   lastSeenAt?: string | null;
   expiresAt?: string | null;
 };
@@ -23,6 +27,10 @@ export type StoicProfile = {
   status?: string | null;
   hasAvatar: boolean;
   isAdmin?: boolean;
+  isKingFriend?: boolean;
+  verified?: boolean;
+  verifiedUntil?: string | null;
+  category?: string;
 };
 
 export type Profile = StoicProfile;
@@ -94,6 +102,10 @@ export type FriendPerson = {
   status?: string | null;
   hasAvatar: boolean;
   isAdmin?: boolean;
+  isKingFriend?: boolean;
+  verified?: boolean;
+  verifiedUntil?: string | null;
+  category?: string;
   avatarUrl: string | null; // caminho /api/users/<username>/avatar
 };
 
@@ -127,6 +139,10 @@ export type StoicChatFriend = {
   status?: string | null;
   hasAvatar: boolean;
   isAdmin?: boolean;
+  isKingFriend?: boolean;
+  verified?: boolean;
+  verifiedUntil?: string | null;
+  category?: string;
 };
 
 export type StoicMessageFile = {
@@ -145,6 +161,10 @@ export type StoicMessage = {
   readAt: string | null;
   senderUsername?: string | null;
   senderDisplayName?: string | null;
+  senderVerified?: boolean;
+  senderVerifiedUntil?: string | null;
+  verified?: boolean;
+  verifiedUntil?: string | null;
   file?: StoicMessageFile | null;
 };
 

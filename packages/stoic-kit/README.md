@@ -35,6 +35,10 @@ provider e os containers do kit (botões, campos, abas, cards, avatares)
 acompanham: `themeRadius={{ md: 20, lg: 24, pill: 9999 }}` no
 `<StoicProvider>`.
 
+Foto de perfil: o kit aceita qualquer foto e redimensiona/comprime
+automaticamente ate caber no teto do servidor (256 KB). Para isso o
+app precisa ter `expo-image-manipulator` instalado (peer dependency).
+
 ## Instalar num app (Expo)
 
 Os repos ficam lado a lado em `~/projects` no S10e, então a dependência
@@ -265,7 +269,12 @@ await stoicData.check();     // ao abrir / logar / voltar ao app
 Regras: mais novo (`updatedAt`) vence; servidor mais novo que a base
 local vindo de outro aparelho **nunca** é aplicado nem sobrescrito em
 silêncio — vira `conflict` e o app pergunta ao usuário
-("Há dados mais novos de outro aparelho. Carregar?"). Sem login,
+("Há dados mais novos de outro aparelho. Carregar?"). Exceção:
+conteúdo **idêntico** ao local não é conflito nem gera novo upload
+(o kit adota a versão do servidor como base) — sem isso, carregar
+num aparelho e subir o mesmo JSON fazia o outro acusar "versão mais
+nova" para sempre (apps sem assets; com assets o conteúdo pode
+diferir nos arquivos). Sem login,
 `save()` é no-op de rede: fica pendente e sobe ao logar (o hook confere
 sozinho ao logar; no módulo, chame `check()`/`flush()` no `onSignIn`).
 Pendente há um dia com o app aberto, tenta subir de novo (garantia

@@ -17,10 +17,11 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { kitTranslate, type StoicLanguage } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import { StoicAccount } from "./StoicAccount";
-import { StoicChat, useStoicChatUnread, type StoicChatLanguage } from "./StoicChat";
+import { StoicChat, useStoicChatUnread } from "./StoicChat";
 import { StoicFeedback } from "./StoicFeedback";
 import { StoicFriends } from "./StoicFriends";
 import { StoicProfile } from "./StoicProfile";
@@ -30,7 +31,8 @@ export type StoicWindowSection = "conta" | "amigos" | "chat" | "perfil" | "feedb
 export type StoicWindowProps = {
   visible: boolean;
   onClose: () => void;
-  language?: StoicChatLanguage;
+  /** Idioma da janela/chat. Sem isto, o do StoicProvider. */
+  language?: StoicLanguage;
   initialSection?: StoicWindowSection;
   /** Botao "Sincronizar agora" na aba Conta. */
   onSyncNow?: () => Promise<boolean>;
@@ -45,16 +47,16 @@ export type StoicWindowProps = {
   style?: ViewStyle;
 };
 
-const LABELS: Record<StoicChatLanguage, Record<StoicWindowSection, string>> = {
-  pt: { conta: "Conta", amigos: "Amigos", chat: "Chat", perfil: "Perfil", feedback: "Feedback" },
-  en: { conta: "Account", amigos: "Friends", chat: "Chat", perfil: "Profile", feedback: "Feedback" },
+// Rotulos PT (chaves do i18n do kit); exibidos no idioma atual.
+const LABELS: Record<StoicWindowSection, string> = {
+  conta: "Conta", amigos: "Amigos", chat: "Chat", perfil: "Perfil", feedback: "Feedback",
 };
 const SECTIONS: StoicWindowSection[] = ["conta", "amigos", "chat", "perfil", "feedback"];
 
 export function StoicWindow({
   visible,
   onClose,
-  language = "pt",
+  language: languageProp,
   initialSection = "conta",
   onSyncNow,
   description,
@@ -65,7 +67,8 @@ export function StoicWindow({
   style,
 }: StoicWindowProps) {
   const kit = useStoicTheme();
-  const { signedIn } = useStoic();
+  const { signedIn, language: providerLanguage } = useStoic();
+  const language = languageProp ?? providerLanguage;
   const chatUnread = useStoicChatUnread();
   const [section, setSection] = useState<StoicWindowSection>(initialSection);
   const [chatConversation, setChatConversation] = useState<string | null>(null);
@@ -79,7 +82,7 @@ export function StoicWindow({
   const activeSection: StoicWindowSection =
     !signedIn && section !== "conta" && section !== "feedback" ? "conta" : section;
   const chatActive = activeSection === "chat" && signedIn;
-  const labels = LABELS[language];
+  const labels = LABELS;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -95,7 +98,7 @@ export function StoicWindow({
             <Pressable
               onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel={language === "pt" ? "voltar" : "back"}
+              accessibilityLabel={kitTranslate(language, "voltar")}
               style={({ pressed }) => [
                 styles.closeButton,
                 pressed && { backgroundColor: kit.colors.surface },
@@ -138,7 +141,7 @@ export function StoicWindow({
                         fontFamily: kit.fontFamily,
                       }}
                     >
-                      {labels[value]}
+                      {kitTranslate(language, labels[value])}
                     </Text>
                     {badge ? (
                       <View

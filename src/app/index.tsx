@@ -28,6 +28,7 @@ import {
   StoicWindow,
   useStoic,
   useStoicChatUnread,
+  StoicName,
   useStoicData,
   useStoicTheme,
   type ThemeColors,
@@ -108,7 +109,7 @@ export default function Index() {
   const { colors, fontFamily, isDark, toggleTheme } = useStoicTheme();
   const { language, preference: languagePreference, setPreference, t } =
     useI18n();
-  const { signedIn, username } = useStoic();
+  const { signedIn, username, profile, language: stoicLanguage } = useStoic();
   const styles = useMemo(
     () => makeStyles(colors, fontFamily),
     [colors, fontFamily],
@@ -366,10 +367,20 @@ export default function Index() {
             + {formatMoney(totals.inCents, language)} {t.monthIn} · −{" "}
             {formatMoney(totals.outCents, language)} {t.monthOut}
           </Text>
-          <Text style={styles.syncLine}>
-            {signedIn && username ? `@${username} · ` : ""}
-            {syncLabel}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+            {signedIn && username ? (
+              <StoicName
+                name={`@${username}`}
+                verified={profile?.verified}
+                verifiedUntil={profile?.verifiedUntil}
+                language={stoicLanguage}
+                textStyle={[styles.syncLine, { marginTop: 0 }]}
+              />
+            ) : null}
+            <Text style={[styles.syncLine, { marginTop: 0 }]}>
+              {signedIn && username ? "· " : ""}{syncLabel}
+            </Text>
+          </View>
         </View>
 
         {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}

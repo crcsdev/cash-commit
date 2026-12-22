@@ -16,34 +16,91 @@ import {
   View,
 } from "react-native";
 import type { StoicClient } from "../client";
+import { detectStoicLanguage, type StoicLanguage } from "../i18n";
 import { useStoicTheme } from "../theme";
 import type { StoicLegalStatus } from "../types";
 import { StoicButton } from "./StoicButton";
 
-export type StoicLegalLanguage = "pt" | "en";
+/** Tela nos 7 idiomas; documentos so PT/EN (demais abrem o EN). */
+export type StoicLegalLanguage = StoicLanguage;
 
 const TEXT = {
   pt: {
     title: "Termos e privacidade",
-    body: "Para usar sua conta STOIC neste e nos meus outros aplicativos, leia e aceite os Termos de Uso e a Política de Privacidade. Sendo direto: seus arquivos não são criptografados de ponta a ponta, então tecnicamente eu tenho acesso a eles no servidor — e prometo não ler, não usar e não compartilhar arquivo de ninguém, exceto para manter o serviço funcionando, investigar um problema que você relatou ou cumprir ordem legal.",
+    body: "Para usar a conta STOIC neste e nos outros aplicativos de crcs.dev, leia e aceite os Termos de Uso e a Política de Privacidade. Sendo direto: os arquivos não são criptografados de ponta a ponta, então a administração do serviço tem acesso técnico a eles no servidor — com o compromisso de não ler, não usar e não compartilhar arquivo de ninguém, exceto para manter o serviço funcionando, investigar um problema relatado ou cumprir ordem legal.",
     version: "Versão",
     terms: "Ler os Termos de Uso",
     privacy: "Ler a Política de Privacidade",
     accept: "Li e aceito",
     signOut: "Sair da conta",
-    error: "Não consegui registrar o aceite. Confira a internet e tente de novo.",
+    error: "Não foi possível registrar o aceite. Confira a internet e tente de novo.",
     saving: "Registrando...",
   },
   en: {
     title: "Terms and privacy",
-    body: "To use your STOIC account in this and my other apps, please read and accept the Terms of Use and the Privacy Policy. To be direct: your files are not end-to-end encrypted, so I technically have access to them on the server — and I promise not to read, use, or share anyone's files, except to keep the service running, investigate a problem you reported, or comply with a legal order.",
+    body: "To use the STOIC account in this and the other crcs.dev apps, please read and accept the Terms of Use and the Privacy Policy. To be direct: files are not end-to-end encrypted, so the service administration has technical access to them on the server — with a commitment not to read, use, or share anyone's files, except to keep the service running, investigate a reported problem, or comply with a legal order.",
     version: "Version",
     terms: "Read the Terms of Use",
     privacy: "Read the Privacy Policy",
     accept: "I have read and accept",
     signOut: "Sign out",
-    error: "I could not save your acceptance. Check your connection and try again.",
+    error: "The acceptance could not be saved. Check the connection and try again.",
     saving: "Saving...",
+  },
+  es: {
+    title: "Términos y privacidad",
+    body: "Para usar la cuenta STOIC en esta y en las demás aplicaciones de crcs.dev, lee y acepta los Términos de Uso y la Política de Privacidad. Siendo directo: los archivos no están cifrados de extremo a extremo, así que la administración del servicio tiene acceso técnico a ellos en el servidor, con el compromiso de no leer, no usar y no compartir archivos de nadie, excepto para mantener el servicio funcionando, investigar un problema reportado o cumplir una orden legal.",
+    version: "Versión",
+    terms: "Leer los Términos de Uso",
+    privacy: "Leer la Política de Privacidad",
+    accept: "Leí y acepto",
+    signOut: "Salir de la cuenta",
+    error: "No se pudo registrar la aceptación. Revisa la conexión e inténtalo de nuevo.",
+    saving: "Registrando...",
+  },
+  de: {
+    title: "Bedingungen und Datenschutz",
+    body: "Um das STOIC-Konto in dieser und den anderen crcs.dev-Apps zu nutzen, lies und akzeptiere die Nutzungsbedingungen und die Datenschutzerklärung. Direkt gesagt: Die Dateien sind nicht Ende-zu-Ende-verschlüsselt, also hat die Dienstverwaltung technischen Zugriff auf sie auf dem Server — mit der Verpflichtung, Dateien von niemandem zu lesen, zu verwenden oder zu teilen, außer um den Dienst am Laufen zu halten, ein gemeldetes Problem zu untersuchen oder einer rechtlichen Anordnung zu folgen.",
+    version: "Version",
+    terms: "Nutzungsbedingungen lesen",
+    privacy: "Datenschutzerklärung lesen",
+    accept: "Gelesen und akzeptiert",
+    signOut: "Abmelden",
+    error: "Die Annahme konnte nicht gespeichert werden. Prüfe die Verbindung und versuche es erneut.",
+    saving: "Speichern...",
+  },
+  it: {
+    title: "Termini e privacy",
+    body: "Per usare l'account STOIC in questa e nelle altre applicazioni di crcs.dev, leggi e accetta i Termini di Uso e l'Informativa sulla Privacy. Con franchezza: i file non sono crittografati end-to-end, quindi l'amministrazione del servizio ha accesso tecnico a essi sul server, con l'impegno di non leggere, non usare e non condividere i file di nessuno, tranne per mantenere il servizio funzionante, indagare un problema segnalato o rispettare un ordine legale.",
+    version: "Versione",
+    terms: "Leggi i Termini di Uso",
+    privacy: "Leggi l'Informativa sulla Privacy",
+    accept: "Ho letto e accetto",
+    signOut: "Esci dall'account",
+    error: "Non è stato possibile registrare l'accettazione. Controlla la connessione e riprova.",
+    saving: "Registrazione...",
+  },
+  ja: {
+    title: "利用規約とプライバシー",
+    body: "このアプリと他の crcs.dev アプリでSTOICアカウントを使うには、利用規約とプライバシーポリシーを読んで同意してください。正直に言うと、ファイルはエンドツーエンド暗号化されていないため、サービス管理者はサーバー上のファイルに技術的にアクセスできます。ただし、サービスを維持するため、報告された問題を調べるため、または法的命令に従う場合を除き、誰のファイルも読まない、使わない、共有しないことを約束します。",
+    version: "バージョン",
+    terms: "利用規約を読む",
+    privacy: "プライバシーポリシーを読む",
+    accept: "読んで同意します",
+    signOut: "ログアウト",
+    error: "同意を記録できませんでした。接続を確認してもう一度お試しください。",
+    saving: "記録中...",
+  },
+  he: {
+    title: "תנאים ופרטיות",
+    body: "כדי להשתמש בחשבון STOIC באפליקציה זו ובאפליקציות האחרות של crcs.dev, קראו וקבלו את תנאי השימוש ומדיניות הפרטיות. בכנות: הקבצים אינם מוצפנים מקצה לקצה, כך שלהנהלת השירות יש גישה טכנית אליהם בשרת — עם התחייבות לא לקרוא, לא להשתמש ולא לשתף קבצים של אף אחד, אלא כדי לשמור על השירות פועל, לחקור בעיה שדווחה או לציית לצו חוקי.",
+    version: "גרסה",
+    terms: "קריאת תנאי השימוש",
+    privacy: "קריאת מדיניות הפרטיות",
+    accept: "קראתי ואני מקבל",
+    signOut: "יציאה מהחשבון",
+    error: "לא ניתן היה לרשום את הקבלה. בדקו את החיבור ונסו שוב.",
+    saving: "רושם...",
   },
 } as const;
 
@@ -59,13 +116,8 @@ export function StoicLegalGate({
   onSignOut: () => void | Promise<void>;
 }) {
   const { colors, spacing, radius, typography, fontFamily } = useStoicTheme();
-  const lang: StoicLegalLanguage =
-    language ??
-    (Intl.DateTimeFormat().resolvedOptions().locale
-      .toLowerCase()
-      .startsWith("pt")
-      ? "pt"
-      : "en");
+  // Sem idioma do app: segue o aparelho (7 idiomas, senao en).
+  const lang: StoicLegalLanguage = language ?? detectStoicLanguage();
   const t = TEXT[lang];
   const cacheKey = `stoic-legal-accepted:${client.config.appId}:${username}`;
   const [legal, setLegal] = useState<StoicLegalStatus | null>(null);

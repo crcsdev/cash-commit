@@ -98,6 +98,9 @@ export function StoicThemeProvider({
   storageKey = DEFAULT_STORAGE_KEYS.themePreference,
   radiusOverride,
   colorsOverride,
+  simpleColorsOverride,
+  defaultDesign = "advanced",
+  forcedDesign,
   fontFamilyOverride,
   designStorageKey = "@stoic/design_mode",
   children,
@@ -105,6 +108,20 @@ export function StoicThemeProvider({
   storageKey?: string;
   radiusOverride?: Partial<StoicRadius>;
   colorsOverride?: StoicThemeColorsOverride;
+  /** Paleta propria so do design simples (ex.: cinzas suaves do
+   * STOIC publico). Nao toca o avancado/dashboard. */
+  simpleColorsOverride?: StoicThemeColorsOverride;
+  /** Design de quem chega sem preferencia salva. Padrao avancado
+   * (apps hospedeiros nao mudam); o STOIC publico passa "simple"
+   * para o primeiro acesso ser amigavel. Salvo vence,
+   * salvo quando forcedDesign esta presente. */
+  defaultDesign?: DesignMode;
+  /** Design forcado pela superficie, sem escolha do usuario:
+   * preferencia antiga salva e ignorada e sobrescrita, e
+   * setDesign vira no-op. Ex.: STOIC publico sempre simples;
+   * o monospace avancado fica so no dashboard. Sem esta prop,
+   * nada muda para os outros aplicativos. */
+  forcedDesign?: DesignMode;
   /** Fonte do app hospedeiro; null = fonte do sistema (sem monospace). */
   fontFamilyOverride?: string | null;
   /** Chave da escolha simples x avancado neste aparelho. */
@@ -113,9 +130,8 @@ export function StoicThemeProvider({
 }) {
   const systemScheme = useColorScheme();
   const [preference, setPreferenceState] = useState<ThemePreference>("system");
-  // Padrao avancado: quem ja usa nao muda nada sem escolher. Conta
-  // nova escolhe na criacao e a escolha fica salva aqui.
-  const [design, setDesignState] = useState<DesignMode>("advanced");
+  const [designState, setDesignState] = useState<DesignMode>(forcedDesign ?? defaultDesign);
+  const design: DesignMode = forcedDesign ?? designState;
 
   useEffect(() => {
     AsyncStorage.getItem(storageKey).then((saved) => {
@@ -126,10 +142,16 @@ export function StoicThemeProvider({
   }, [storageKey]);
 
   useEffect(() => {
+    if (forcedDesign) {
+      // Sobrescreve a escolha de outra epoca (ex.: avancado salvo
+      // antes da separacao) para ela nao voltar em nenhuma tela.
+      AsyncStorage.setItem(designStorageKey, forcedDesign).catch(() => {});
+      return;
+    }
     AsyncStorage.getItem(designStorageKey).then((saved) => {
       if (saved === "simple" || saved === "advanced") setDesignState(saved);
     }).catch(() => {});
-  }, [designStorageKey]);
+  }, [designStorageKey, forcedDesign]);
 
   const mode: ThemeMode =
     preference === "system"
@@ -142,9 +164,33 @@ export function StoicThemeProvider({
   );
 
   const mergedColors = useMemo<ThemeColors>(
-    () => ({ ...(design === "simple" ? simplePalettes[mode] : palettes[mode]), ...colorsOverride?.[mode] }),
-    [design, mode, colorsOverride],
+    () => ({
+      ...(design === "simple" ? simplePalettes[mode] : palettes[mode]),
+      ...colorsOverride?.[mode],
+      ...(design === "simple" ? simpleColorsOverride?.[mode] : undefined),
+    }),
+    [design, mode, colorsOverride, simpleColorsOverride],
   );
+
+  // Web/PWA: o fundo do DOCUMENTO acompanha o tema. Com o teclado
+  // aberto no iOS, a area que as Views nao cobrem (viewport encolhido/
+  // deslocado, overscroll) mostra o fundo do html/body/#root: se ele
+  // ficar numa cor fixa ou legada, o tema escuro aparece com texto
+  // branco sobre fundo claro, ilegivel (print do Caio, 2026-12-20).
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const bg = mergedColors.background;
+    document.documentElement.style.setProperty("--app-bg", bg);
+    document.documentElement.style.backgroundColor = bg;
+    document.documentElement.style.colorScheme = mode;
+    if (document.body) document.body.style.backgroundColor = bg;
+    const root = document.getElementById("root");
+    if (root) root.style.backgroundColor = bg;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", bg);
+    const scheme = document.querySelector('meta[name="color-scheme"]');
+    if (scheme) scheme.setAttribute("content", mode);
+  }, [mergedColors.background, mode]);
 
   const value = useMemo<StoicThemeValue>(() => ({
     mode,
@@ -159,6 +205,7 @@ export function StoicThemeProvider({
     design,
     isSimple: design === "simple",
     setDesign: (next) => {
+      if (forcedDesign) return;
       setDesignState(next);
       AsyncStorage.setItem(designStorageKey, next).catch(() => {});
     },
@@ -171,7 +218,7 @@ export function StoicThemeProvider({
       setPreferenceState(next);
       AsyncStorage.setItem(storageKey, next).catch(() => {});
     },
-  }), [mode, preference, storageKey, design, designStorageKey, mergedRadius, mergedColors, fontFamilyOverride]);
+  }), [mode, preference, storageKey, design, designStorageKey, forcedDesign, mergedRadius, mergedColors, fontFamilyOverride]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

@@ -62,6 +62,7 @@ type PickedFile = {
   arrayBuffer: () => Promise<ArrayBuffer>;
   type?: string;
   name?: string;
+  uri?: string;
 };
 
 async function pickFile(accept: string, mimeTypes: string): Promise<PickedFile | null> {
@@ -84,11 +85,12 @@ export async function pickKeyFile(): Promise<StoicKeyFile | null> {
 export async function pickImageFile(): Promise<{
   bytes: Uint8Array;
   mimeType: string;
+  uri?: string;
 } | null> {
   const file = await pickFile("image/*", "image/*");
   if (!file) return null;
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return { bytes, mimeType: file.type || "image/jpeg" };
+  return { bytes, mimeType: file.type || "image/jpeg", uri: file.uri };
 }
 
 /** Seletor de qualquer arquivo (anexo do chat): web devolve o Blob

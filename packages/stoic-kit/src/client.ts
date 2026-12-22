@@ -8,6 +8,7 @@
 // e perder o arquivo de chave = perder a conta.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import nacl from "tweetnacl";
+import { normalizeUserSearchResults } from "./friendSearchLogic";
 
 // PRNG do tweetnacl: na web existe crypto.getRandomValues; no React
 // Native NAO existe fonte aleatoria padrao e gerar chave estoura
@@ -599,12 +600,13 @@ export function createStoicClient(input: StoicConfigInput) {
     },
 
     async searchUsers(q: string): Promise<UserSearchResult[]> {
-      const result = await request<{ users: UserSearchResult[] }>(
+      const result = await request<unknown>(
         `/users/search?q=${encodeURIComponent(q)}`,
         {},
         true,
       );
-      return result.users;
+      // #58: resultado fora do formato nao derruba a tela Amigos.
+      return normalizeUserSearchResults(result);
     },
   };
 

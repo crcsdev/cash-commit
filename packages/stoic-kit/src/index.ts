@@ -50,6 +50,7 @@ export {
   planStoicAssetSync,
   stoicAssetFileName,
   stoicAssetHash,
+  stoicDataEqual,
   toDataUri,
 } from "./dataLogic";
 
@@ -77,6 +78,8 @@ export {
 
 export { StoicAccount, type StoicAccountProps, type StoicSection } from "./components/StoicAccount";
 export { StoicCrown, StoicUsername } from "./components/StoicCrown";
+export { StoicName, StoicVerifiedBadge } from "./components/StoicVerified";
+export { isVerified, type Verifiable } from "./verifiedLogic";
 export { StoicButton } from "./components/StoicButton";
 export {
   StoicChat,
@@ -96,6 +99,16 @@ export {
   type StoicLegalLanguage,
 } from "./components/StoicLegalGate";
 export { StoicFeedback } from "./components/StoicFeedback";
+export {
+  STOIC_LANGUAGES,
+  STOIC_LANGUAGE_LABELS,
+  detectStoicLanguage,
+  isStoicLanguage,
+  kitTranslate,
+  kitTranslateMessage,
+  stoicLocale,
+  type StoicLanguage,
+} from "./i18n";
 export { StoicAvatar, StoicFriends } from "./components/StoicFriends";
 export { StoicProfile } from "./components/StoicProfile";
 export { StoicTextField } from "./components/StoicTextField";

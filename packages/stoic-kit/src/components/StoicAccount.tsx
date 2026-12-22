@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { isValidUsername, sanitizeUsername } from "../client";
 import { pickKeyFile, saveKeyFile } from "../keyFile";
+import { kitTranslate, kitTranslateMessage } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { StoicKeyFile } from "../types";
@@ -25,6 +26,7 @@ import { StoicFeedback } from "./StoicFeedback";
 import { StoicFriends } from "./StoicFriends";
 import { StoicProfile } from "./StoicProfile";
 import { StoicTextField } from "./StoicTextField";
+import { StoicVerifiedBadge } from "./StoicVerified";
 
 export type StoicSection = "conta" | "amigos" | "perfil" | "feedback";
 
@@ -71,13 +73,17 @@ export function StoicAccount({
 }: StoicAccountProps) {
   const {
     username,
+    profile,
     signedIn,
     ready,
     refreshProfile,
     registerWithKey,
     loginWithKey,
     logout,
+    language,
   } = useStoic();
+  const t = (pt: string, vars?: Record<string, string | number>) =>
+    kitTranslate(language, pt, vars);
   const { colors, spacing, radius, fontFamily, isDark, toggleTheme } = useStoicTheme();
   const [section, setSection] = useState<StoicSection>(initialSection);
 
@@ -105,7 +111,7 @@ export function StoicAccount({
     try {
       setMessage(await work());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Algo deu errado.");
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Algo deu errado."));
     } finally { setBusy(false); }
   }
 
@@ -113,28 +119,28 @@ export function StoicAccount({
     run(async () => {
       const name = newUsername.trim();
       if (!isValidUsername(name)) {
-        throw new Error("Nome de usuario: 3 a 30 caracteres, letras, numeros ou _.");
+        throw new Error(t("Nome de usuario: 3 a 30 caracteres, letras, numeros ou _."));
       }
       const result = await registerWithKey(name);
       setKeyFile(result.keyFile);
-      return "Conta criada. Guarde o arquivo de chave agora: sem ele, nao ha como entrar de novo.";
+      return t("Conta criada. Guarde o arquivo de chave agora: sem ele, nao ha como entrar de novo.");
     });
 
   const saveKey = () =>
     run(async () => {
-      if (!keyFile) return "Nenhuma chave para guardar.";
+      if (!keyFile) return t("Nenhuma chave para guardar.");
       const saved = await saveKeyFile(keyFile);
       return saved
-        ? "Arquivo de chave guardado. Guarde em lugar seguro."
-        : "Compartilhamento nao disponivel neste aparelho.";
+        ? t("Arquivo de chave guardado. Guarde em lugar seguro.")
+        : t("Compartilhamento nao disponivel neste aparelho.");
     });
 
   const login = () =>
     run(async () => {
       const picked = await pickKeyFile();
-      if (!picked) return "Nenhum arquivo escolhido.";
+      if (!picked) return t("Nenhum arquivo escolhido.");
       const user = await loginWithKey(picked);
-      return `Voce entrou como @${user.username}.`;
+      return t("Voce entrou como @{username}.", { username: user.username });
     });
 
   const signOut = () =>
@@ -142,14 +148,14 @@ export function StoicAccount({
       await logout();
       setKeyFile(null);
       setSection("conta");
-      return "Voce saiu da conta neste aparelho.";
+      return t("Voce saiu da conta neste aparelho.");
     });
 
   const sync = () =>
     run(async () =>
       onSyncNow && (await onSyncNow())
-        ? "Sincronizado com o STOIC."
-        : "Nao foi possivel sincronizar agora.",
+        ? t("Sincronizado com o STOIC.")
+        : t("Nao foi possivel sincronizar agora."),
     );
 
   if (!ready) {
@@ -170,14 +176,14 @@ export function StoicAccount({
       automaticallyAdjustKeyboardInsets
     >
       <View style={styles.headerRow}>
-        {hideTitle ? <View /> : <Text style={[text, { fontSize: 20 }]}>Conta STOIC</Text>}
+        {hideTitle ? <View /> : <Text style={[text, { fontSize: 20 }]}>{t("Conta STOIC")}</Text>}
         {hideThemeToggle ? null : (
         <Pressable
           accessibilityRole="button"
           onPress={toggleTheme}
           style={[styles.themeBtn, { borderColor: colors.border, borderRadius: radius.pill }]}
         >
-          <Text style={text}>{isDark ? "[ tema claro ]" : "[ tema escuro ]"}</Text>
+          <Text style={text}>{t(isDark ? "[ tema claro ]" : "[ tema escuro ]")}</Text>
         </Pressable>
         )}
       </View>
@@ -202,7 +208,7 @@ export function StoicAccount({
                   fontFamily,
                 }}
               >
-                {SECTION_LABELS[value]}
+                {t(SECTION_LABELS[value])}
               </Text>
             </Pressable>
           ))}
@@ -218,20 +224,23 @@ export function StoicAccount({
           {description ? <Text style={text}>{description}</Text> : null}
           {signedIn ? (
             <>
-              <Text style={text}>Conectado como @{username}.</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={text}>{t("Conectado como @{username}.", { username: username ?? "" })}</Text>
+                <StoicVerifiedBadge verified={profile?.verified} verifiedUntil={profile?.verifiedUntil} language={language} />
+              </View>
               {keyFile ? (
-                <StoicButton title="Guardar arquivo de chave" onPress={saveKey} />
+                <StoicButton title={t("Guardar arquivo de chave")} onPress={saveKey} />
               ) : null}
               {onSyncNow ? (
                 <StoicButton
-                  title={busy ? "Sincronizando..." : "Sincronizar agora"}
+                  title={t(busy ? "Sincronizando..." : "Sincronizar agora")}
                   loading={busy}
                   disabled={busy}
                   onPress={sync}
                 />
               ) : null}
               <StoicButton
-                title="Sair da conta"
+                title={t("Sair da conta")}
                 variant="secondary"
                 disabled={busy}
                 onPress={signOut}
@@ -240,29 +249,26 @@ export function StoicAccount({
           ) : (
             <>
               <Text style={text}>
-                Sem senha: sua conta e um arquivo de chave gerado no seu
-                aparelho. Quem tem o arquivo entra; perdeu o arquivo, perdeu
-                a conta. Projeto pessoal, sem garantia — nao guarde arquivos
-                sensiveis. Conta sem acesso por 1 ano e excluida.
+                {t("Sem senha: sua conta e um arquivo de chave gerado no seu aparelho. Quem tem o arquivo entra; perdeu o arquivo, perdeu a conta. Projeto pessoal, sem garantia — nao guarde arquivos sensiveis. Conta sem acesso por 1 ano e excluida.")}
               </Text>
               <StoicTextField
-                label="Nome de usuario (conta nova)"
+                label={t("Nome de usuario (conta nova)")}
                 value={newUsername}
                 onChangeText={(v) => setNewUsername(sanitizeUsername(v))}
-                placeholder="ex.: caio"
+                placeholder={t("ex.: caio")}
                 autoCapitalize="none"
                 autoCorrect={false}
                 editable={!busy}
               />
-              <Text style={text}>3 a 30 caracteres: letras, numeros ou _. Sem espacos.</Text>
+              <Text style={text}>{t("3 a 30 caracteres: letras, numeros ou _. Sem espacos.")}</Text>
               <StoicButton
-                title={busy ? "Criando..." : "Criar conta com chave"}
+                title={t(busy ? "Criando..." : "Criar conta com chave")}
                 loading={busy}
                 disabled={busy}
                 onPress={createAccount}
               />
               <StoicButton
-                title="Entrar com arquivo de chave"
+                title={t("Entrar com arquivo de chave")}
                 variant="secondary"
                 disabled={busy}
                 onPress={login}

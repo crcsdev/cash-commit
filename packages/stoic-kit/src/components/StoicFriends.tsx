@@ -12,6 +12,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { kitTranslate, kitTranslateMessage, stoicLocale } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type {
@@ -20,7 +21,9 @@ import type {
   FriendRequest,
   UserSearchResult,
 } from "../types";
+import { personInitial } from "../friendSearchLogic";
 import { StoicUsername } from "./StoicCrown";
+import { StoicName } from "./StoicVerified";
 import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
@@ -34,7 +37,7 @@ export function StoicAvatar({
   person: Pick<FriendPerson, "username" | "displayName" | "hasAvatar">;
   size?: number;
 }) {
-  const { client } = useStoic();
+  const { client, language } = useStoic();
   const { colors, radius, fontFamily } = useStoicTheme();
   const [uri, setUri] = useState<string | null>(null);
   const [headers, setHeaders] = useState<Record<string, string>>({});
@@ -65,12 +68,11 @@ export function StoicAvatar({
       <Image
         source={{ uri, headers }}
         style={{ width: size, height: size, borderWidth: 1, borderColor: colors.border, borderRadius: radius.pill }}
-        accessibilityLabel={`Foto de ${person.displayName ?? person.username}`}
+        accessibilityLabel={kitTranslate(language, "Foto de {name}", { name: person.displayName ?? person.username })}
       />
     );
   }
-  const initial =
-    (person.displayName ?? person.username).trim().charAt(0).toUpperCase() || "?";
+  const initial = personInitial(person.displayName, person.username);
   return (
     <View
       style={{
@@ -86,6 +88,7 @@ export function StoicAvatar({
 export function StoicFriends() {
   const {
     client,
+    language,
     friends: cachedFriends,
     friendRequests: cachedRequests,
     accountCache,
@@ -110,6 +113,8 @@ export function StoicFriends() {
   const [error, setError] = useState("");
 
   const text = { color: colors.text, fontFamily } as const;
+  const t = (pt: string, vars?: Record<string, string | number>) =>
+    kitTranslate(language, pt, vars);
 
   const load = useCallback(async () => {
     // Com copia local, nao mostra spinner por cima dos amigos ja
@@ -130,7 +135,7 @@ export function StoicFriends() {
       void refreshFriends();
     } catch (err) {
       if (!accountCache) {
-        setError(err instanceof Error ? err.message : "Nao foi possivel carregar os amigos.");
+        setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Nao foi possivel carregar os amigos."));
       }
       // Offline com copia local: segue exibindo a copia, sem erro.
     } finally { setLoading(false); }
@@ -147,19 +152,19 @@ export function StoicFriends() {
       setSearched(false);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Algo deu errado.");
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Algo deu errado."));
     } finally { setBusy(false); }
   }
 
   async function handleSearch() {
     const q = query.trim();
-    if (q.length < 2) { setError("Digite pelo menos 2 letras do username."); return; }
+    if (q.length < 2) { setError(t("Digite pelo menos 2 letras do username.")); return; }
     setBusy(true); setError(""); setMessage("");
     try {
       setResults(await client.searchUsers(q));
       setSearched(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Busca falhou.");
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Busca falhou."));
     } finally { setBusy(false); }
   }
 
@@ -171,7 +176,7 @@ export function StoicFriends() {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Perfil de ${person.displayName ?? person.username}`}
+          accessibilityLabel={t("Perfil de {name}", { name: person.displayName ?? person.username })}
           disabled={!friend}
           onPress={() => friend && setProfileFriend(friend)}
           style={({ pressed }) => ({
@@ -181,8 +186,8 @@ export function StoicFriends() {
         >
           <StoicAvatar person={person} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={text}>{person.displayName ?? person.username}</Text>
-            <StoicUsername username={person.username} isAdmin={person.isAdmin} textStyle={text} />
+            <StoicName name={person.displayName ?? person.username} verified={person.verified} verifiedUntil={person.verifiedUntil} textStyle={text} language={language} />
+            <StoicUsername username={person.username} isAdmin={person.isAdmin} isKingFriend={person.isKingFriend} textStyle={text} language={language} />
             {person.status ? <Text style={text}>{person.status}</Text> : null}
           </View>
         </Pressable>
@@ -197,18 +202,16 @@ export function StoicFriends() {
     const friend = profileFriend;
     return (
       <View style={{ gap: spacing.md }}>
-        <StoicButton title="[ < voltar ]" variant="secondary"
+        <StoicButton title={t("[ < voltar ]")} variant="secondary"
           onPress={() => setProfileFriend(null)} />
         <View style={{ alignItems: "center", gap: spacing.sm }}>
           <StoicAvatar person={friend} size={120} />
-          <Text style={[text, { fontSize: 22 }]}>
-            {friend.displayName ?? friend.username}
-          </Text>
-          <StoicUsername username={friend.username} isAdmin={friend.isAdmin} textStyle={text} />
+          <StoicName name={friend.displayName ?? friend.username} verified={friend.verified} verifiedUntil={friend.verifiedUntil} textStyle={{ ...text, fontSize: 22 }} badgeSize={20} language={language} />
+          <StoicUsername username={friend.username} isAdmin={friend.isAdmin} isKingFriend={friend.isKingFriend} textStyle={text} language={language} />
           {friend.status ? <Text style={text}>{friend.status}</Text> : null}
           {friend.since ? (
             <Text style={text}>
-              {`Amigos desde ${new Date(friend.since).toLocaleDateString()}`}
+              {t("Amigos desde {date}", { date: new Date(friend.since).toLocaleDateString(stoicLocale(language)) })}
             </Text>
           ) : null}
         </View>
@@ -216,11 +219,11 @@ export function StoicFriends() {
         {error ? (
           <Text accessibilityRole="alert" style={{ color: colors.danger, fontFamily }}>{error}</Text>
         ) : null}
-        <StoicButton title="Remover amigo" variant="secondary" loading={busy}
+        <StoicButton title={t("Remover amigo")} variant="secondary" loading={busy}
           onPress={() => void run(async () => {
             await client.removeFriend(friend.friendshipId);
             setProfileFriend(null);
-          }, `@${friend.username} removido dos amigos.`)} />
+          }, t("@{username} removido dos amigos.", { username: friend.username }))} />
       </View>
     );
   }
@@ -234,40 +237,40 @@ export function StoicFriends() {
         </Text>
       ) : null}
 
-      <Text style={text}>Adicionar amigo</Text>
+      <Text style={text}>{t("Adicionar amigo")}</Text>
       <StoicTextField
-        label="Username"
+        label={t("Username")}
         value={query}
-        onChangeText={setQuery}
-        placeholder="ex.: crcsdev"
+        onChangeText={(value) => { setQuery(value); setSearched(false); setResults([]); }}
+        placeholder={t("ex.: crcsdev")}
         autoCapitalize="none"
         autoCorrect={false}
         onSubmitEditing={() => void handleSearch()}
       />
-      <StoicButton title="Buscar" loading={busy} onPress={() => void handleSearch()} />
+      <StoicButton title={t("Buscar")} loading={busy} onPress={() => void handleSearch()} />
       {searched && results.length === 0 && !busy ? (
-        <Text style={text}>Nenhum usuario encontrado para essa busca.</Text>
+        <Text style={text}>{t("Nenhum usuario encontrado para essa busca.")}</Text>
       ) : results.map((user) => personRow(user, (
         user.friendshipStatus === "aceito" ? (
-          <Text style={text}>[ amigo ]</Text>
+          <Text style={text}>{t("[ amigo ]")}</Text>
         ) : user.incomingRequest && user.friendshipId ? (
           <StoicButton
-            title="Aceitar"
+            title={t("Aceitar")}
             loading={busy}
             onPress={() => void run(
               () => client.acceptFriend(user.friendshipId!),
-              "Amizade aceita.",
+              t("Amizade aceita."),
             )}
           />
         ) : user.friendshipStatus === "pendente" ? (
-          <Text style={text}>[ pedido enviado ]</Text>
+          <Text style={text}>{t("[ pedido enviado ]")}</Text>
         ) : (
           <StoicButton
-            title="Adicionar"
+            title={t("Adicionar")}
             loading={busy}
             onPress={() => void run(
               () => client.requestFriend(user.username),
-              `Pedido enviado para @${user.username}.`,
+              t("Pedido enviado para @{username}.", { username: user.username }),
             )}
           />
         )
@@ -275,24 +278,24 @@ export function StoicFriends() {
 
       {received.length > 0 ? (
         <>
-          <Text style={text}>Pedidos recebidos ({received.length})</Text>
+          <Text style={text}>{t("Pedidos recebidos ({count})", { count: received.length })}</Text>
           {received.map((req) => personRow(req, (
             <>
               <StoicButton
-                title="Aceitar"
+                title={t("Aceitar")}
                 loading={busy}
                 onPress={() => void run(
                   () => client.acceptFriend(req.friendshipId),
-                  "Amizade aceita.",
+                  t("Amizade aceita."),
                 )}
               />
               <StoicButton
-                title="Recusar"
+                title={t("Recusar")}
                 variant="secondary"
                 loading={busy}
                 onPress={() => void run(
                   () => client.rejectFriend(req.friendshipId),
-                  "Pedido recusado.",
+                  t("Pedido recusado."),
                 )}
               />
             </>
@@ -302,15 +305,15 @@ export function StoicFriends() {
 
       {sent.length > 0 ? (
         <>
-          <Text style={text}>Pedidos enviados ({sent.length})</Text>
+          <Text style={text}>{t("Pedidos enviados ({count})", { count: sent.length })}</Text>
           {sent.map((req) => personRow(req, (
             <StoicButton
-              title="Cancelar"
+              title={t("Cancelar")}
               variant="secondary"
               loading={busy}
               onPress={() => void run(
                 () => client.removeFriend(req.friendshipId),
-                "Pedido cancelado.",
+                t("Pedido cancelado."),
               )}
             />
           ), `sent-${req.friendshipId}`))}
@@ -319,23 +322,23 @@ export function StoicFriends() {
 
       {shares.length > 0 ? (
         <>
-          <Text style={text}>Arquivos compartilhados com voce ({shares.length})</Text>
+          <Text style={text}>{t("Arquivos compartilhados com voce ({count})", { count: shares.length })}</Text>
           {shares.map((share) => (
             <View key={share.id} style={[styles.row, { borderColor: colors.border, borderRadius: radius.md, padding: spacing.md, gap: spacing.md }]}>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={text}>{share.file.name}</Text>
-                <Text style={text}>de @{share.from?.username ?? "?"}</Text>
+                <Text style={text}>{t("de @{username}", { username: share.from?.username ?? "?" })}</Text>
               </View>
               <View style={{ gap: spacing.sm }}>
-                <StoicButton title="Aceitar" loading={busy}
+                <StoicButton title={t("Aceitar")} loading={busy}
                   onPress={() => void run(
                     () => client.acceptFileShare(share.id),
-                    "Arquivo recebido na sua galeria.",
+                    t("Arquivo recebido na sua galeria."),
                   )} />
-                <StoicButton title="Recusar" variant="secondary" loading={busy}
+                <StoicButton title={t("Recusar")} variant="secondary" loading={busy}
                   onPress={() => void run(
                     () => client.rejectFileShare(share.id),
-                    "Compartilhamento recusado.",
+                    t("Compartilhamento recusado."),
                   )} />
               </View>
             </View>
@@ -343,14 +346,14 @@ export function StoicFriends() {
         </>
       ) : null}
 
-      <Text style={text}>Amigos ({friends.length})</Text>
+      <Text style={text}>{t("Amigos ({count})", { count: friends.length })}</Text>
       {friends.length === 0 ? (
         <Text style={text}>
-          Nenhum amigo ainda. Busque pelo username da pessoa e toque em Adicionar.
+          {t("Nenhum amigo ainda. Busque pelo username da pessoa e toque em Adicionar.")}
         </Text>
       ) : friends.map((friend) => personRow(friend, (
         <StoicButton
-          title="Remover"
+          title={t("Remover")}
           variant="secondary"
           loading={busy}
           onPress={() => void run(

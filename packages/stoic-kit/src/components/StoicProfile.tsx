@@ -4,7 +4,9 @@
 // expo-file-system, sem precisar do expo-document-picker.
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { fitAvatarImage } from "../avatarImage";
 import { pickImageFile } from "../keyFile";
+import { kitTranslate, kitTranslateMessage } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { StoicProfile as StoicProfileData } from "../types";
@@ -12,13 +14,12 @@ import { StoicUsername } from "./StoicCrown";
 import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
-const MAX_AVATAR_BYTES = 256 * 1024;
-
-// Foto grande do perfil: 1/3 da largura da tela (landscape e portrait
-// na mesma regra), teto de 320 e piso de 96. Igual ao ProfilePage do
-// app STOIC; avatares pequenos de lista nao mudam.
+// Foto grande do perfil (maior a pedido do Caio em 19/12/2026,
+// issue #51): metade da largura da tela, teto de 280 (cabe no
+// popup/modal dos apps) e piso de 140. Avatares pequenos de
+// lista nao mudam.
 function profilePhotoSize(windowWidth: number): number {
-  return Math.round(Math.min(Math.max(windowWidth / 3, 96), 320));
+  return Math.round(Math.min(Math.max(windowWidth / 2, 140), 280));
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -37,7 +38,9 @@ export function StoicProfile() {
     profile: cachedProfile,
     avatarUri: cachedAvatarUri,
     accountCache,
+    language,
   } = useStoic();
+  const t = (pt: string) => kitTranslate(language, pt);
   const { colors, spacing, radius, fontFamily } = useStoicTheme();
   const { width: windowWidth } = useWindowDimensions();
   const photoSize = profilePhotoSize(windowWidth);
@@ -76,7 +79,7 @@ export function StoicProfile() {
     } catch (err) {
       // Offline com copia local: segue exibindo nome/foto guardados.
       if (!accountCache) {
-        setError(err instanceof Error ? err.message : "Nao foi possivel carregar o perfil.");
+        setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Nao foi possivel carregar o perfil."));
       }
     } finally { setLoading(false); }
   }, [client, accountCache]);
@@ -92,9 +95,9 @@ export function StoicProfile() {
       });
       setProfile(updated);
       void refreshProfile();
-      setMessage("Nome salvo na conta.");
+      setMessage(t("Nome salvo na conta."));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Nao foi possivel salvar.");
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Nao foi possivel salvar."));
     } finally { setSaving(false); }
   }
 
@@ -103,21 +106,25 @@ export function StoicProfile() {
     try {
       const picked = await pickImageFile();
       if (!picked) return;
-      if (picked.bytes.byteLength > MAX_AVATAR_BYTES) {
-        setError("Foto muito grande: use uma imagem de ate 256 KB.");
+      setSaving(true);
+      // Sem limite visivel: foto grande e redimensionada/
+      // comprimida automaticamente ate caber no teto do
+      // servidor (256 KB), como no app STOIC.
+      const fitted = await fitAvatarImage(picked);
+      if (!fitted) {
+        setError(t("Nao consegui ajustar essa foto. Tente outra imagem."));
         return;
       }
-      setSaving(true);
       const updated = await client.updateProfile({
-        avatarBase64: bytesToBase64(picked.bytes),
-        avatarMime: picked.mimeType,
+        avatarBase64: bytesToBase64(fitted.bytes),
+        avatarMime: fitted.mimeType,
       });
       setProfile(updated);
-      setMessage("Foto salva na conta.");
+      setMessage(t("Foto salva na conta."));
       void refreshProfile();
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Nao foi possivel salvar a foto.");
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Nao foi possivel salvar a foto."));
     } finally { setSaving(false); }
   }
 
@@ -126,51 +133,51 @@ export function StoicProfile() {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={colors.text} />
-        <Text style={text}>Carregando perfil...</Text>
+        <Text style={text}>{t("Carregando perfil...")}</Text>
       </View>
     );
   }
   return (
     <View style={{ gap: spacing.md }}>
-      <Text style={[text, { fontSize: 20 }]}>Perfil</Text>
-      {profile ? <StoicUsername username={profile.username} isAdmin={profile.isAdmin} textStyle={text} /> : null}
+      <Text style={[text, { fontSize: 20 }]}>{t("Perfil")}</Text>
+      {profile ? <StoicUsername username={profile.username} isAdmin={profile.isAdmin} verified={profile.verified} verifiedUntil={profile.verifiedUntil} textStyle={text} language={language} /> : null}
       {avatarUri ? (
         <Image
           source={{ uri: avatarUri, headers: avatarHeaders }}
           style={[styles.avatar, { borderColor: colors.border, borderRadius: radius.pill, width: photoSize, height: photoSize }]}
           resizeMode="cover"
-          accessibilityLabel="Foto de perfil"
+          accessibilityLabel={t("Foto de perfil")}
         />
       ) : (
         <View style={[styles.avatar, styles.avatarEmpty, { borderColor: colors.border, borderRadius: radius.pill, width: photoSize, height: photoSize }]}>
-          <Text style={text}>sem foto</Text>
+          <Text style={text}>{t("sem foto")}</Text>
         </View>
       )}
       <StoicButton
-        title={saving ? "Salvando..." : "Escolher foto (ate 256 KB)"}
+        title={t(saving ? "Salvando..." : "Escolher foto")}
         variant="secondary"
         loading={saving}
         disabled={saving}
         onPress={handlePickPhoto}
       />
       <StoicTextField
-        label="Nome de exibicao"
+        label={t("Nome de exibicao")}
         value={displayName}
         onChangeText={setDisplayName}
-        placeholder="Como seu nome aparece nos apps"
+        placeholder={t("Como seu nome aparece nos apps")}
         maxLength={60}
         editable={!saving}
       />
       <StoicTextField
-        label="Status"
+        label={t("Status")}
         value={status}
         onChangeText={setStatus}
-        placeholder="Ex.: disponivel, ocupado, estudando..."
+        placeholder={t("Ex.: disponivel, ocupado, estudando...")}
         maxLength={100}
         editable={!saving}
       />
       <StoicButton
-        title={saving ? "Salvando..." : "Salvar nome e status"}
+        title={t(saving ? "Salvando..." : "Salvar nome e status")}
         loading={saving}
         disabled={saving}
         onPress={handleSaveName}
@@ -187,6 +194,6 @@ export function StoicProfile() {
 
 const styles = StyleSheet.create({
   center: { alignItems: "center", gap: 12, paddingVertical: 32 },
-  avatar: { borderWidth: 1 },
+  avatar: { borderWidth: 1, alignSelf: "center" },
   avatarEmpty: { alignItems: "center", justifyContent: "center" },
 });

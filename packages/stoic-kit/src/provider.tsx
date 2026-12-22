@@ -28,10 +28,8 @@ import {
   type StoicDataOptions,
   type StoicDataState,
 } from "./data";
-import {
-  StoicLegalGate,
-  type StoicLegalLanguage,
-} from "./components/StoicLegalGate";
+import { StoicLegalGate } from "./components/StoicLegalGate";
+import type { StoicLanguage } from "./i18n";
 import type { StoicConfig, StoicConfigInput } from "./config";
 import {
   StoicThemeProvider,
@@ -58,6 +56,9 @@ export type StoicSession = {
    *  conta / antes de carregar. Atualiza ao abrir o app, ao entrar e
    *  quando refreshProfile() é chamado (ex.: ao abrir o menu). */
   profile: StoicProfile | null;
+  /** Idioma dos textos do kit (prop `language` do provider, padrao
+   *  "pt"). O app passa o idioma dele; trocar re-renderiza o kit. */
+  language: StoicLanguage;
   /** Foto da conta como data URI pronta para <Image>, ou null. */
   avatarUri: string | null;
   /** Recarrega nome/foto do servidor. Nunca lança: offline, mantém o
@@ -97,9 +98,12 @@ export type StoicProviderProps = {
   onSignIn?: (user: StoicUser) => void | Promise<void>;
   /** Chamado depois de sair da conta. */
   onSignOut?: () => void | Promise<void>;
-  /** Idioma da tela de aceite dos Termos/Politica. Sem isto, segue
-   *  o idioma do aparelho (pt = portugues, resto = ingles). */
-  legalLanguage?: StoicLegalLanguage;
+  /** Idioma dos textos do kit (conta/amigos/chat/perfil/feedback e
+   *  tela de aceite). Padrao "pt": apps que nao passam continuam em
+   *  portugues, como antes. */
+  language?: StoicLanguage;
+  /** @deprecated Use `language`. Mantido para compatibilidade. */
+  legalLanguage?: StoicLanguage;
   children: ReactNode;
 };
 
@@ -110,6 +114,7 @@ export function StoicProvider({
   themeFontFamily,
   onSignIn,
   onSignOut,
+  language: languageProp,
   legalLanguage,
   children,
 }: StoicProviderProps) {
@@ -248,6 +253,9 @@ export function StoicProvider({
         username: result.user.username,
         displayName: result.user.displayName ?? null,
         hasAvatar: Boolean(result.user.hasAvatar),
+        isAdmin: result.user.isAdmin,
+        verified: result.user.verified,
+        verifiedUntil: result.user.verifiedUntil ?? null,
       });
       setAvatarUri(null);
       await showCachedAccount(result.user.username);
@@ -268,6 +276,9 @@ export function StoicProvider({
         username: user.username,
         displayName: user.displayName ?? null,
         hasAvatar: Boolean(user.hasAvatar),
+        isAdmin: user.isAdmin,
+        verified: user.verified,
+        verifiedUntil: user.verifiedUntil ?? null,
       });
       setAvatarUri(null);
       await showCachedAccount(user.username);
@@ -294,8 +305,10 @@ export function StoicProvider({
     await onSignOut?.();
   }, [client, onSignOut]);
 
+  const language = languageProp ?? legalLanguage ?? "pt";
   const value = useMemo<StoicSession>(
     () => ({
+      language,
       config: client.config,
       client,
       username,
@@ -314,6 +327,7 @@ export function StoicProvider({
       refreshSession,
     }),
     [
+      language,
       client,
       username,
       ready,
@@ -344,7 +358,7 @@ export function StoicProvider({
           <StoicLegalGate
             client={client}
             username={username}
-            language={legalLanguage}
+            language={languageProp ?? legalLanguage}
             onSignOut={logout}
           />
         ) : null}

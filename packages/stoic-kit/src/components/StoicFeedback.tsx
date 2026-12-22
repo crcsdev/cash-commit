@@ -4,6 +4,7 @@
 // (Extraída do FeedbackPage.tsx do app STOIC; ver docs/FEEDBACK.md.)
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { kitTranslate, kitTranslateMessage } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { FeedbackType } from "../types";
@@ -16,7 +17,8 @@ const TYPES: [FeedbackType, string][] = [
 ];
 
 export function StoicFeedback({ appId }: { appId?: string }) {
-  const { client } = useStoic();
+  const { client, language } = useStoic();
+  const t = (pt: string) => kitTranslate(language, pt);
   const { colors, spacing, radius, fontFamily } = useStoicTheme();
   const [type, setType] = useState<FeedbackType>("bug");
   const [message, setMessage] = useState("");
@@ -33,15 +35,14 @@ export function StoicFeedback({ appId }: { appId?: string }) {
       await client.sendFeedback({ app: appId, type, message: message.trim() });
       setMessage(""); setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao enviar.");
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Falha ao enviar."));
     } finally { setSending(false); }
   }
 
   return (
     <View style={{ gap: spacing.md }}>
       <Text style={text}>
-        Achou um bug ou teve uma ideia? Escreve aqui que chega direto para o
-        desenvolvedor, como uma issue.
+        {t("Achou um bug ou teve uma ideia? Escreve aqui que chega direto para o desenvolvedor, como uma issue.")}
       </Text>
       <View style={styles.row}>
         {TYPES.map(([value, label]) => (
@@ -56,7 +57,7 @@ export function StoicFeedback({ appId }: { appId?: string }) {
             }]}
           >
             <Text style={{ color: type === value ? colors.onPrimary : colors.text, fontFamily }}>
-              {label}
+              {t(label)}
             </Text>
           </Pressable>
         ))}
@@ -64,11 +65,11 @@ export function StoicFeedback({ appId }: { appId?: string }) {
       <TextInput
         value={message}
         onChangeText={setMessage}
-        placeholder="Descreve o problema ou a ideia..."
+        placeholder={t("Descreve o problema ou a ideia...")}
         placeholderTextColor={colors.text}
         multiline
         maxLength={2000}
-        accessibilityLabel="Mensagem de feedback"
+        accessibilityLabel={t("Mensagem de feedback")}
         style={[styles.input, {
           borderColor: colors.border,
           borderRadius: radius.lg,
@@ -77,14 +78,14 @@ export function StoicFeedback({ appId }: { appId?: string }) {
           backgroundColor: colors.background,
         }]}
       />
-      {sent ? <Text style={text}>Feedback enviado. Obrigado!</Text> : null}
+      {sent ? <Text style={text}>{t("Feedback enviado. Obrigado!")}</Text> : null}
       {error ? (
         <Text accessibilityRole="alert" style={{ color: colors.danger, fontFamily }}>
           {error}
         </Text>
       ) : null}
       <StoicButton
-        title={sending ? "Enviando..." : "Enviar feedback"}
+        title={t(sending ? "Enviando..." : "Enviar feedback")}
         loading={sending}
         disabled={sending || !message.trim()}
         onPress={handleSend}

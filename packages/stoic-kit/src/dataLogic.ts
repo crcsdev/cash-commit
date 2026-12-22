@@ -68,6 +68,29 @@ export function decideStoicDataLoad<T>(
   return remoteMs > baseMs ? "remote-newer" : "local-newer";
 }
 
+/** Igualdade profunda canonica de dados JSON: ordem das chaves e
+ *  campos undefined nao contam. Conteudo igual ao do servidor nao e
+ *  alteracao nova: nao pode virar conflito nem gerar outro upload
+ *  (era o ping-pong entre aparelhos: carregar num, subir identico,
+ *  o outro acusava "versao mais nova"). */
+function stableStoicData(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStoicData(item ?? null)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, item]) => `${JSON.stringify(key)}:${stableStoicData(item)}`);
+  return `{${entries.join(",")}}`;
+}
+
+export function stoicDataEqual(a: unknown, b: unknown): boolean {
+  return stableStoicData(a) === stableStoicData(b);
+}
+
 /** updatedAt novo, sempre maior que os anteriores (relogio torto nao
  *  pode fazer uma versao nova parecer velha). */
 export function nextStoicDataUpdatedAt(

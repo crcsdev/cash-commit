@@ -35,6 +35,7 @@ import {
   planStoicAssetSync,
   stoicAssetFileName,
   stoicAssetHash,
+  stoicDataEqual,
   toDataUri,
   type StoicDataAssetRef,
   type StoicDataEnvelope,
@@ -499,6 +500,34 @@ export function createStoicData<T>(
         ]);
         if (
           remote.envelope &&
+          !options.getAssets &&
+          stoicDataEqual(remote.envelope.data, data)
+        ) {
+          // Ja e exatamente o que esta no servidor (ex.: acabou de
+          // carregar de outro aparelho): adota a versao como base e
+          // nao sobe um envelope identico mais novo, senao o outro
+          // aparelho acusa conflito falso na proxima abertura.
+          const now = new Date().toISOString();
+          await writeMeta(username, {
+            baseUpdatedAt: remote.envelope.updatedAt,
+            lastSyncedAt: now,
+          });
+          if (pendingVersion === versionAtStart) {
+            await clearPending();
+            setState({
+              status: "synced",
+              lastSyncedAt: now,
+              conflict: null,
+              error: null,
+            });
+          } else {
+            setState({ status: "pending", lastSyncedAt: now, conflict: null });
+            schedule();
+          }
+          return true;
+        }
+        if (
+          remote.envelope &&
           !flushOptions.force &&
           isRemoteDivergent(remote.envelope, meta.baseUpdatedAt, device)
         ) {
@@ -586,11 +615,41 @@ export function createStoicData<T>(
       if (meta.lastSyncedAt && !state.lastSyncedAt) {
         setState({ lastSyncedAt: meta.lastSyncedAt });
       }
-      const kind = decideStoicDataLoad(
+      let kind = decideStoicDataLoad(
         remote.envelope,
         meta.baseUpdatedAt,
         device,
       );
+      if (
+        remote.envelope &&
+        kind === "remote-newer" &&
+        options.getData &&
+        !options.getAssets
+      ) {
+        const localData = await Promise.resolve(options.getData()).catch(
+          () => undefined,
+        );
+        if (
+          localData !== undefined &&
+          stoicDataEqual(remote.envelope.data, localData)
+        ) {
+          // Outro aparelho subiu, mas o conteudo e o mesmo daqui:
+          // nao e conflito. Adota como base sem perguntar nada.
+          const now = new Date().toISOString();
+          await writeMeta(username, {
+            baseUpdatedAt: remote.envelope.updatedAt,
+            lastSyncedAt: now,
+          });
+          await clearPending();
+          setState({
+            status: "synced",
+            lastSyncedAt: now,
+            conflict: null,
+            error: null,
+          });
+          kind = "up-to-date";
+        }
+      }
       if (!remote.envelope || kind === "empty") {
         if (!state.pendingSince) setState({ status: "idle" });
         return { kind: "empty" };
