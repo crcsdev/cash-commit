@@ -8,11 +8,21 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { Platform, useColorScheme } from "react-native";
 import { DEFAULT_STORAGE_KEYS } from "./config";
+import {
+  parseThemePreference,
+  resolveThemeMode,
+  type ThemeMode,
+  type ThemePreference,
+} from "./themeLogic";
+
+export { parseThemePreference, resolveThemeMode };
+export type { ThemeMode, ThemePreference };
 
 export const fontFamily = Platform.select({
   ios: "Menlo",
@@ -71,8 +81,6 @@ const simplePalettes = {
 } as const;
 export const stoicSimplePalettes = simplePalettes;
 
-export type ThemeMode = keyof typeof palettes;
-export type ThemePreference = "system" | ThemeMode;
 export const themes = palettes;
 export const stoicPalettes = palettes;
 
@@ -93,6 +101,21 @@ export type StoicThemeValue = {
 };
 
 const ThemeContext = createContext<StoicThemeValue | null>(null);
+
+/** Leitura SINCRONA da escolha salva no web/PWA. Sem isto o app
+ * nascia em "system" e so virava para a escolha manual quando a
+ * leitura assincrona do AsyncStorage resolvia: a cada entrada a
+ * tela abria num tema e trocava para o outro (relato do Caio no
+ * Cash Commit, 2026-12-22). No nativo nao ha leitura sincrona;
+ * vale a assincrona com trava contra troca manual no caminho. */
+function readSavedPreferenceSync(storageKey: string): ThemePreference | null {
+  if (Platform.OS !== "web" || typeof window === "undefined") return null;
+  try {
+    return parseThemePreference(window.localStorage.getItem(storageKey));
+  } catch {
+    return null;
+  }
+}
 
 export function StoicThemeProvider({
   storageKey = DEFAULT_STORAGE_KEYS.themePreference,
@@ -129,16 +152,31 @@ export function StoicThemeProvider({
   children: ReactNode;
 }) {
   const systemScheme = useColorScheme();
-  const [preference, setPreferenceState] = useState<ThemePreference>("system");
+  // Ja nasce na escolha salva (web/PWA): abrir nunca alterna tema.
+  const [preference, setPreferenceState] = useState<ThemePreference>(
+    () => readSavedPreferenceSync(storageKey) ?? "system",
+  );
+  // Troca manual feita antes da leitura assincrona resolver (nativo)
+  // nao pode ser desfeita pela leitura que chega depois.
+  const manualChangeRef = useRef(false);
   const [designState, setDesignState] = useState<DesignMode>(forcedDesign ?? defaultDesign);
   const design: DesignMode = forcedDesign ?? designState;
 
   useEffect(() => {
+    // No web a escolha ja foi lida na criacao do estado; reler aqui
+    // so abriria janela para virar o tema depois da pintura. A
+    // leitura assincrona fica para o nativo, e nunca sobrescreve
+    // uma troca manual feita enquanto ela estava a caminho, nem
+    // regrava a preferencia sozinha.
+    if (Platform.OS === "web") return;
+    let cancelled = false;
     AsyncStorage.getItem(storageKey).then((saved) => {
-      if (saved === "light" || saved === "dark" || saved === "system") {
-        setPreferenceState(saved);
+      const parsed = parseThemePreference(saved);
+      if (!cancelled && parsed && !manualChangeRef.current) {
+        setPreferenceState(parsed);
       }
     }).catch(() => {});
+    return () => { cancelled = true; };
   }, [storageKey]);
 
   useEffect(() => {
@@ -153,10 +191,7 @@ export function StoicThemeProvider({
     }).catch(() => {});
   }, [designStorageKey, forcedDesign]);
 
-  const mode: ThemeMode =
-    preference === "system"
-      ? systemScheme === "dark" ? "dark" : "light"
-      : preference;
+  const mode: ThemeMode = resolveThemeMode(preference, systemScheme);
 
   const mergedRadius = useMemo<StoicRadius>(
     () => ({ ...(design === "simple" ? simpleRadius : radius), ...radiusOverride }),
@@ -210,10 +245,12 @@ export function StoicThemeProvider({
       AsyncStorage.setItem(designStorageKey, next).catch(() => {});
     },
     setPreference: (pref) => {
+      manualChangeRef.current = true;
       setPreferenceState(pref);
       AsyncStorage.setItem(storageKey, pref).catch(() => {});
     },
     toggleTheme: () => {
+      manualChangeRef.current = true;
       const next: ThemeMode = mode === "dark" ? "light" : "dark";
       setPreferenceState(next);
       AsyncStorage.setItem(storageKey, next).catch(() => {});

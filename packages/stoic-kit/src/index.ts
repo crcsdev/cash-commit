@@ -67,6 +67,8 @@ export {
   stoicSimplePalettes,
   spacing,
   stoicPalettes,
+  parseThemePreference,
+  resolveThemeMode,
   StoicThemeProvider,
   ThemeProvider,
   themes,
