@@ -379,6 +379,19 @@ export default function Index() {
   const [historyItem, setHistoryItem] = useState<EditingItem>(null);
   const [category, setCategory] = useState<CategoryId>("other");
   const [formError, setFormError] = useState("");
+  // Criacao rapida sem sair do commit: painel inline dentro da
+  // mesma folha (sem empilhar Modal, que quebra no iPhone), para
+  // nao perder valor/descricao/data/hora ja preenchidos.
+  const [quickCreate, setQuickCreate] = useState<"category" | "method" | null>(null);
+  const [quickCategoryName, setQuickCategoryName] = useState("");
+  const [quickCategoryError, setQuickCategoryError] = useState("");
+  const [quickMethodName, setQuickMethodName] = useState("");
+  const [quickMethodAccount, setQuickMethodAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [quickMethodError, setQuickMethodError] = useState("");
+  const [quickAccountOpen, setQuickAccountOpen] = useState(false);
+  const [quickAccountName, setQuickAccountName] = useState("");
+  const [quickAccountOpening, setQuickAccountOpening] = useState("");
+  const [quickAccountError, setQuickAccountError] = useState("");
   // Gerenciar categorias
   const [newCategoryName, setNewCategoryName] = useState("");
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
@@ -725,6 +738,88 @@ export default function Index() {
     applyData({ ...currentData(), methods: [...methodsRef.current, created] });
     setNewMethodName(""); setWalletFormError(""); setSelectedMethod(created.id);
   };
+  // Criar categoria/forma direto do commit: salva, sincroniza
+  // pelo applyData e ja deixa selecionado no lancamento aberto.
+  // Cancelar so fecha o painel; o formulario fica como estava.
+  const closeQuickCreate = () => {
+    setQuickCreate(null);
+    setQuickAccountOpen(false);
+    setQuickCategoryError("");
+    setQuickMethodError("");
+    setQuickAccountError("");
+  };
+  const openQuickCategory = () => {
+    setQuickCategoryName("");
+    setQuickCategoryError("");
+    setQuickAccountOpen(false);
+    setQuickCreate("category");
+  };
+  const openQuickMethod = () => {
+    const current = methodsRef.current.find((m) => m.id === selectedMethod);
+    const fallback = walletsRef.current.find((a) => !a.archived)?.id ?? DEFAULT_WALLET_ID;
+    setQuickMethodName("");
+    setQuickMethodError("");
+    setQuickAccountOpen(false);
+    setQuickAccountName("");
+    setQuickAccountOpening("");
+    setQuickAccountError("");
+    setQuickMethodAccount(
+      current && walletsRef.current.some((a) => a.id === current.accountId && !a.archived)
+        ? current.accountId
+        : walletsRef.current.some((a) => a.id === selectedAccount && !a.archived)
+          ? selectedAccount
+          : fallback,
+    );
+    setQuickCreate("method");
+  };
+  const handleQuickCreateCategory = () => {
+    const name = quickCategoryName.trim();
+    if (!name) return setQuickCategoryError(t.invalidCategory);
+    if (categoryNameTaken(categoriesRef.current, name, undefined, categoryLabel)) {
+      return setQuickCategoryError(t.categoryExists);
+    }
+    const created = makeCategory(name);
+    applyData({ ...currentData(), categories: [...categoriesRef.current, created] });
+    setCategory(created.id);
+    setQuickCategoryName("");
+    closeQuickCreate();
+  };
+  const handleQuickCreateAccount = () => {
+    const name = quickAccountName.trim();
+    if (!name) return setQuickAccountError(t.invalidAccount);
+    if (walletNameTaken(walletsRef.current, name, undefined, walletLabel)) {
+      return setQuickAccountError(t.accountExists);
+    }
+    const opening = parseSignedAmountToCents(quickAccountOpening);
+    if (opening === null) return setQuickAccountError(t.invalidOpening);
+    const created = makeAccount(name, opening);
+    applyData({ ...currentData(), accounts: [...walletsRef.current, created] });
+    // Conta nova ja vira a origem da forma em criacao, sem
+    // apagar o nome da forma nem o resto do lancamento.
+    setQuickMethodAccount(created.id);
+    setSelectedAccount(created.id);
+    setQuickAccountName("");
+    setQuickAccountOpening("");
+    setQuickAccountError("");
+    setQuickAccountOpen(false);
+  };
+  const handleQuickCreateMethod = () => {
+    const name = quickMethodName.trim();
+    if (!name) return setQuickMethodError(t.invalidMethod);
+    if (methodNameTaken(methodsRef.current, name, undefined, methodLabel)) {
+      return setQuickMethodError(t.methodExists);
+    }
+    const accountId = walletsRef.current.some((a) => a.id === quickMethodAccount && !a.archived)
+      ? quickMethodAccount
+      : walletsRef.current.find((a) => !a.archived)?.id;
+    if (!accountId) return setQuickMethodError(t.invalidAccount);
+    const created = makeMethod(name, accountId);
+    applyData({ ...currentData(), methods: [...methodsRef.current, created] });
+    setSelectedMethod(created.id);
+    setSelectedAccount(accountId);
+    setQuickMethodName("");
+    closeQuickCreate();
+  };
   const handleSaveMethod = (id: string) => {
     const name = editingMethodName.trim();
     if (!name) return setWalletFormError(t.invalidMethod);
@@ -824,6 +919,7 @@ export default function Index() {
     setDateText(localDateText(now));
     setTimeText(localTimeText(now));
     setFormError("");
+    closeQuickCreate();
     setModal("commit");
   };
 
@@ -839,6 +935,7 @@ export default function Index() {
     setDateText(localDateText(when));
     setTimeText(tx.hasTime ? localTimeText(when) : "");
     setFormError("");
+    closeQuickCreate();
     setModal("commit");
   };
 
@@ -853,6 +950,7 @@ export default function Index() {
     setDateText(localDateText(when));
     setTimeText(tr.hasTime ? localTimeText(when) : "");
     setFormError("");
+    closeQuickCreate();
     setModal("commit");
   };
 
@@ -924,6 +1022,7 @@ export default function Index() {
     setDescription("");
     setEditingItem(null);
     setFormError("");
+    closeQuickCreate();
     setModal(null);
   };
 
@@ -1404,7 +1503,7 @@ export default function Index() {
         visible={modal === "commit"}
         transparent
         animationType="fade"
-        onRequestClose={() => setModal(null)}
+        onRequestClose={() => { closeQuickCreate(); setModal(null); }}
       >
         <KeyboardAvoidingView
           style={styles.backdrop}
@@ -1536,7 +1635,88 @@ export default function Index() {
                       <Text style={selectedAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
                     </FeedbackPressable>
                   )) : null}
+                  <FeedbackPressable
+                    style={styles.iconBtnSmall}
+                    onPress={openQuickMethod}
+                    accessibilityRole="button"
+                    accessibilityLabel={t.newMethod}
+                  >
+                    <ActionIcon name="plus" color={colors.text} size={20} />
+                  </FeedbackPressable>
                 </View>
+                {quickCreate === "method" ? (
+                  <View style={styles.quickCreateBox}>
+                    <Text style={styles.label}>{t.newMethod}</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={quickMethodName}
+                      onChangeText={setQuickMethodName}
+                      placeholder={t.methodName}
+                      placeholderTextColor={colors.text}
+                      autoFocus
+                      returnKeyType="done"
+                      onSubmitEditing={handleQuickCreateMethod}
+                    />
+                    <Text style={styles.label}>{t.linkedAccount}</Text>
+                    <View style={styles.chips}>
+                      {activeWallets.map((option) => (
+                        <FeedbackPressable key={option.id} style={[styles.chip, quickMethodAccount === option.id && styles.btnPrimary]} onPress={() => setQuickMethodAccount(option.id)}>
+                          <Text style={quickMethodAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                        </FeedbackPressable>
+                      ))}
+                      <FeedbackPressable
+                        style={styles.iconBtnSmall}
+                        onPress={() => { setQuickAccountError(""); setQuickAccountOpen(true); }}
+                        accessibilityRole="button"
+                        accessibilityLabel={t.newAccount}
+                      >
+                        <ActionIcon name="plus" color={colors.text} size={20} />
+                      </FeedbackPressable>
+                    </View>
+                    {quickAccountOpen ? (
+                      <View style={styles.quickCreateBox}>
+                        <Text style={styles.label}>{t.newAccount}</Text>
+                        <TextInput
+                          style={styles.input}
+                          value={quickAccountName}
+                          onChangeText={setQuickAccountName}
+                          placeholder={t.accountName}
+                          placeholderTextColor={colors.text}
+                          autoFocus
+                        />
+                        <Text style={styles.label}>{t.openingBalance}</Text>
+                        <TextInput
+                          style={styles.input}
+                          value={quickAccountOpening}
+                          onChangeText={setQuickAccountOpening}
+                          placeholder={t.amountPlaceholder}
+                          placeholderTextColor={colors.text}
+                          keyboardType="decimal-pad"
+                          returnKeyType="done"
+                          onSubmitEditing={handleQuickCreateAccount}
+                        />
+                        {quickAccountError ? <Text style={styles.error}>{quickAccountError}</Text> : null}
+                        <View style={styles.row}>
+                          <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn, styles.iconBtnWide]} onPress={handleQuickCreateAccount} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newAccount}`}>
+                            <ActionIcon name="check" color={colors.onPrimary} />
+                          </FeedbackPressable>
+                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => { setQuickAccountOpen(false); setQuickAccountError(""); }}>
+                            <Text style={styles.btnText}>{t.cancel}</Text>
+                          </FeedbackPressable>
+                        </View>
+                      </View>
+                    ) : null}
+                    {quickMethodError ? <Text style={styles.error}>{quickMethodError}</Text> : null}
+                    <View style={styles.row}>
+                      <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn, styles.iconBtnWide]} onPress={handleQuickCreateMethod} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newMethod}`}>
+                        <ActionIcon name="check" color={colors.onPrimary} />
+                      </FeedbackPressable>
+                      <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={closeQuickCreate}>
+                        <Text style={styles.btnText}>{t.cancel}</Text>
+                      </FeedbackPressable>
+                    </View>
+                  </View>
+                ) : null}
                 <Text style={styles.label}>{t.category}</Text>
                 <View style={styles.chips}>
                   {categoriesList.map((option) => (
@@ -1559,7 +1739,39 @@ export default function Index() {
                   </Text>
                     </FeedbackPressable>
                   ))}
+                  <FeedbackPressable
+                    style={styles.iconBtnSmall}
+                    onPress={openQuickCategory}
+                    accessibilityRole="button"
+                    accessibilityLabel={t.newCategory}
+                  >
+                    <ActionIcon name="plus" color={colors.text} size={20} />
+                  </FeedbackPressable>
                 </View>
+                {quickCreate === "category" ? (
+                  <View style={styles.quickCreateBox}>
+                    <Text style={styles.label}>{t.newCategory}</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={quickCategoryName}
+                      onChangeText={setQuickCategoryName}
+                      placeholder={t.categoryName}
+                      placeholderTextColor={colors.text}
+                      autoFocus
+                      returnKeyType="done"
+                      onSubmitEditing={handleQuickCreateCategory}
+                    />
+                    {quickCategoryError ? <Text style={styles.error}>{quickCategoryError}</Text> : null}
+                    <View style={styles.row}>
+                      <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn, styles.iconBtnWide]} onPress={handleQuickCreateCategory} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newCategory}`}>
+                        <ActionIcon name="check" color={colors.onPrimary} />
+                      </FeedbackPressable>
+                      <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={closeQuickCreate}>
+                        <Text style={styles.btnText}>{t.cancel}</Text>
+                      </FeedbackPressable>
+                    </View>
+                  </View>
+                ) : null}
               </>
             )}
 
@@ -1574,7 +1786,7 @@ export default function Index() {
               </FeedbackPressable>
               <FeedbackPressable
                 style={[styles.btn, styles.flexBtn]}
-                onPress={() => { setEditingItem(null); setModal(null); }}
+                onPress={() => { closeQuickCreate(); setEditingItem(null); setModal(null); }}
               >
                 <Text style={styles.btnText}>{t.cancel}</Text>
               </FeedbackPressable>
@@ -2683,6 +2895,14 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       marginBottom: 8,
     },
     categoryEditBox: { width: "100%" },
+    // Painel de criacao rapida dentro do commit.
+    quickCreateBox: {
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.surface,
+      padding: 12,
+      marginTop: 12,
+    },
     categoryDeleteBox: {
       borderWidth: 1,
       borderColor: C.border,
