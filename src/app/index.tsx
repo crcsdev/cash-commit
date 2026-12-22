@@ -149,6 +149,11 @@ function FeedbackPressable({
   return (
     <Pressable
       {...props}
+      // Dica (tooltip) no web com o nome da funcao, igual ao rotulo
+      // acessivel: icone sem texto continua se explicando.
+      {...(props.accessibilityLabel
+        ? ({ title: props.accessibilityLabel } as object)
+        : {})}
       disabled={disabled}
       style={(state) => [
         style,
@@ -158,6 +163,145 @@ function FeedbackPressable({
         disabled && { opacity: 0.35 },
       ]}
     />
+  );
+}
+
+// Icones das funcoes no lugar dos nomes (regra do Caio): menu
+// hamburguer, editar lapis, excluir lixeira e assim por diante.
+// Desenhados com formas na identidade monocromatica do app, sem
+// emoji e sem fonte de icones. Caixa fixa de 24x24 e o botao
+// centra o icone horizontal e verticalmente (alignItems +
+// justifyContent center nos estilos iconBtn/iconBtnSmall/
+// iconBtnWide). O nome da funcao fica no rotulo acessivel e na
+// dica (title) no web, no idioma da tela.
+type ActionIconName =
+  | "menu" | "edit" | "trash" | "history" | "plus" | "close"
+  | "chevronLeft" | "chevronRight" | "chevronUp" | "chevronDown"
+  | "archive" | "unarchive" | "sync" | "signOut" | "download";
+
+function ActionIcon({
+  name,
+  color,
+  size = 22,
+}: {
+  name: ActionIconName;
+  color: string;
+  size?: number;
+}) {
+  const bar = (style: ViewStyle) => (
+    <View style={[{ position: "absolute", backgroundColor: color }, style]} />
+  );
+  const frame = (style: ViewStyle) => (
+    <View
+      style={[
+        { position: "absolute", borderWidth: 2, borderColor: color },
+        style,
+      ]}
+    />
+  );
+  const shapes: Record<ActionIconName, React.ReactNode> = {
+    menu: (<>
+      {bar({ left: 3, top: 5, width: 18, height: 2 })}
+      {bar({ left: 3, top: 11, width: 18, height: 2 })}
+      {bar({ left: 3, top: 17, width: 18, height: 2 })}
+    </>),
+    close: (<>
+      {bar({ left: 3, top: 11, width: 18, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 3, top: 11, width: 18, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
+    plus: (<>
+      {bar({ left: 11, top: 4, width: 2, height: 16 })}
+      {bar({ left: 4, top: 11, width: 16, height: 2 })}
+    </>),
+    chevronLeft: (<>
+      {bar({ left: 6, top: 7, width: 12, height: 2, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 6, top: 15, width: 12, height: 2, transform: [{ rotate: "45deg" }] })}
+    </>),
+    chevronRight: (<>
+      {bar({ left: 6, top: 7, width: 12, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 6, top: 15, width: 12, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
+    chevronUp: (<>
+      {bar({ left: 4, top: 11, width: 10, height: 2, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 10, top: 11, width: 10, height: 2, transform: [{ rotate: "45deg" }] })}
+    </>),
+    chevronDown: (<>
+      {bar({ left: 4, top: 11, width: 10, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 10, top: 11, width: 10, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
+    edit: (<>
+      {frame({ left: 4, top: 9, width: 17, height: 6, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 2, top: 18, width: 5, height: 5, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 15, top: 2, width: 6, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
+    trash: (<>
+      {bar({ left: 9, top: 2, width: 6, height: 2 })}
+      {bar({ left: 3, top: 5, width: 18, height: 2 })}
+      {frame({ left: 5, top: 8, width: 14, height: 14, borderTopWidth: 0 })}
+      {bar({ left: 9, top: 11, width: 2, height: 8 })}
+      {bar({ left: 13, top: 11, width: 2, height: 8 })}
+    </>),
+    history: (<>
+      {frame({ left: 3, top: 3, width: 18, height: 18, borderRadius: 9 })}
+      {bar({ left: 11, top: 7, width: 2, height: 6 })}
+      {bar({ left: 11, top: 11, width: 6, height: 2 })}
+      {bar({ left: 1, top: 4, width: 6, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
+    archive: (<>
+      {frame({ left: 3, top: 5, width: 18, height: 5 })}
+      {frame({ left: 5, top: 10, width: 14, height: 11, borderTopWidth: 0 })}
+      {bar({ left: 9, top: 14, width: 6, height: 2 })}
+    </>),
+    unarchive: (<>
+      {frame({ left: 3, top: 5, width: 18, height: 5 })}
+      {frame({ left: 5, top: 10, width: 14, height: 11, borderTopWidth: 0 })}
+      {bar({ left: 11, top: 12, width: 2, height: 7 })}
+      {bar({ left: 7, top: 12, width: 7, height: 2, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 10, top: 12, width: 7, height: 2, transform: [{ rotate: "45deg" }] })}
+    </>),
+    sync: (<>
+      {frame({
+        left: 4, top: 4, width: 16, height: 16, borderRadius: 8,
+        borderTopColor: "transparent", transform: [{ rotate: "45deg" }],
+      })}
+      {bar({ left: 15, top: 2, width: 7, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 18, top: 5, width: 2, height: 7, transform: [{ rotate: "45deg" }] })}
+    </>),
+    signOut: (<>
+      {frame({ left: 3, top: 3, width: 11, height: 18, borderRightWidth: 0 })}
+      {bar({ left: 9, top: 11, width: 11, height: 2 })}
+      {bar({ left: 15, top: 7, width: 8, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 15, top: 15, width: 8, height: 2, transform: [{ rotate: "-45deg" }] })}
+    </>),
+    download: (<>
+      {bar({ left: 11, top: 3, width: 2, height: 12 })}
+      {bar({ left: 6, top: 12, width: 8, height: 2, transform: [{ rotate: "45deg" }] })}
+      {bar({ left: 10, top: 12, width: 8, height: 2, transform: [{ rotate: "-45deg" }] })}
+      {bar({ left: 4, top: 20, width: 16, height: 2 })}
+      {bar({ left: 4, top: 16, width: 2, height: 6 })}
+      {bar({ left: 18, top: 16, width: 2, height: 6 })}
+    </>),
+  };
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        width: size,
+        height: size,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <View
+        style={{
+          width: 24,
+          height: 24,
+          transform: [{ scale: size / 24 }],
+        }}
+      >
+        {shapes[name]}
+      </View>
+    </View>
   );
 }
 
@@ -901,10 +1045,11 @@ export default function Index() {
           </View>
           <FeedbackPressable
             onPress={() => setModal("menu")}
-            style={[styles.smallBtn, styles.menuBtnRow]}
-accessibilityLabel={t.menu}
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t.menu}
           >
-<Text style={styles.smallBtnText}>[ {t.menu} ]</Text>
+            <ActionIcon name="menu" color={colors.text} />
           </FeedbackPressable>
         </View>
       </View>
@@ -958,22 +1103,30 @@ accessibilityLabel={t.menu}
           ) : null}
           <View style={styles.monthNav}>
             <FeedbackPressable
-              style={styles.smallBtn}
+              style={styles.iconBtn}
               onPress={() => setMonthOffset((offset) => offset - 1)}
+              accessibilityRole="button"
               accessibilityLabel={t.previousMonth}
             >
-              <Text style={styles.smallBtnText}>[ &lt; ]</Text>
+              <ActionIcon
+                name={language === "he" ? "chevronRight" : "chevronLeft"}
+                color={colors.text}
+              />
             </FeedbackPressable>
             <Text style={styles.monthName}>{monthName}</Text>
             <FeedbackPressable
-              style={styles.smallBtn}
+              style={styles.iconBtn}
               disabled={monthOffset >= 0}
               onPress={() =>
                 setMonthOffset((offset) => Math.min(0, offset + 1))
               }
+              accessibilityRole="button"
               accessibilityLabel={t.nextMonth}
             >
-              <Text style={styles.smallBtnText}>[ &gt; ]</Text>
+              <ActionIcon
+                name={language === "he" ? "chevronLeft" : "chevronRight"}
+                color={colors.text}
+              />
             </FeedbackPressable>
           </View>
           <Text style={styles.totalsLine}>
@@ -1112,9 +1265,11 @@ accessibilityLabel={t.menu}
               styles.plusBtnPressed,
           ]}
           onPress={openNewCommit}
+          accessibilityRole="button"
           accessibilityLabel={t.newTransaction}
+          {...({ title: t.newTransaction } as object)}
         >
-          <Text style={styles.plusBtnText}>+</Text>
+          <ActionIcon name="plus" color={colors.onPrimary} size={40} />
         </Pressable>
 
         {/* ── Movimentacoes do mes selecionado ── */}
@@ -1138,29 +1293,29 @@ accessibilityLabel={t.menu}
                 {item.tx.type === "in" ? "+" : "−"}{" "}
                 {formatMoney(item.tx.amountCents, language)}
               </Text>
-              <View>
+              <View style={styles.txActions}>
                 <FeedbackPressable
                   onPress={() => openEditTransaction(item.tx)}
-                  style={styles.deleteBtn}
+                  style={styles.iconBtnSmall}
                   accessibilityLabel={t.edit}
                 >
-                  <Text style={styles.deleteBtnText}>[ {t.edit} ]</Text>
+                  <ActionIcon name="edit" color={colors.text} size={20} />
                 </FeedbackPressable>
                 {item.tx.revisions.length > 0 ? (
                   <FeedbackPressable
                     onPress={() => { setHistoryItem({ kind: "tx", id: item.tx.id }); setModal("history"); }}
-                    style={styles.deleteBtn}
+                    style={styles.iconBtnSmall}
                     accessibilityLabel={t.history}
                   >
-                    <Text style={styles.deleteBtnText}>[ {t.history} ]</Text>
+                    <ActionIcon name="history" color={colors.text} size={20} />
                   </FeedbackPressable>
                 ) : null}
                 <FeedbackPressable
                   onPress={() => handleDelete(item.tx.id)}
-                  style={styles.deleteBtn}
+                  style={styles.iconBtnSmall}
                   accessibilityLabel={t.delete}
                 >
-                  <Text style={styles.deleteBtnText}>[x]</Text>
+                  <ActionIcon name="trash" color={colors.text} size={20} />
                 </FeedbackPressable>
               </View>
             </View>
@@ -1177,29 +1332,29 @@ accessibilityLabel={t.menu}
               <Text style={styles.txAmount}>
                 {formatMoney(item.tr.amountCents, language)}
               </Text>
-              <View>
+              <View style={styles.txActions}>
                 <FeedbackPressable
                   onPress={() => openEditTransfer(item.tr)}
-                  style={styles.deleteBtn}
+                  style={styles.iconBtnSmall}
                   accessibilityLabel={t.edit}
                 >
-                  <Text style={styles.deleteBtnText}>[ {t.edit} ]</Text>
+                  <ActionIcon name="edit" color={colors.text} size={20} />
                 </FeedbackPressable>
                 {item.tr.revisions.length > 0 ? (
                   <FeedbackPressable
                     onPress={() => { setHistoryItem({ kind: "transfer", id: item.tr.id }); setModal("history"); }}
-                    style={styles.deleteBtn}
+                    style={styles.iconBtnSmall}
                     accessibilityLabel={t.history}
                   >
-                    <Text style={styles.deleteBtnText}>[ {t.history} ]</Text>
+                    <ActionIcon name="history" color={colors.text} size={20} />
                   </FeedbackPressable>
                 ) : null}
                 <FeedbackPressable
                   onPress={() => handleDeleteTransfer(item.tr.id)}
-                  style={styles.deleteBtn}
+                  style={styles.iconBtnSmall}
                   accessibilityLabel={t.delete}
                 >
-                  <Text style={styles.deleteBtnText}>[x]</Text>
+                  <ActionIcon name="trash" color={colors.text} size={20} />
                 </FeedbackPressable>
               </View>
             </View>
@@ -1424,10 +1579,12 @@ accessibilityLabel={t.menu}
               ))}
             </ScrollView>
             <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
+              style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
               onPress={() => { setHistoryItem(null); setModal(null); }}
+              accessibilityRole="button"
+              accessibilityLabel={t.close}
             >
-              <Text style={styles.btnText}>[ {t.close} ]</Text>
+              <ActionIcon name="close" color={colors.text} />
             </FeedbackPressable>
           </View>
         </View>
@@ -1469,23 +1626,23 @@ accessibilityLabel={t.menu}
                       </Text>
                     </View>
                     <FeedbackPressable
-                      style={styles.smallBtn}
+                      style={styles.iconBtn}
                       disabled={index === 0}
                       onPress={() => handleMoveCategory(item.id, -1)}
                       accessibilityLabel={`${t.moveUp}: ${categoryLabel(item)}`}
                     >
-                      <Text style={styles.smallBtnText}>[ ^ ]</Text>
+                      <ActionIcon name="chevronUp" color={colors.text} />
                     </FeedbackPressable>
                     <FeedbackPressable
-                      style={styles.smallBtn}
+                      style={styles.iconBtn}
                       disabled={index === categoriesList.length - 1}
                       onPress={() => handleMoveCategory(item.id, 1)}
                       accessibilityLabel={`${t.moveDown}: ${categoryLabel(item)}`}
                     >
-                      <Text style={styles.smallBtnText}>[ v ]</Text>
+                      <ActionIcon name="chevronDown" color={colors.text} />
                     </FeedbackPressable>
                     <FeedbackPressable
-                      style={styles.smallBtn}
+                      style={styles.iconBtn}
                       onPress={() => {
                         setEditingCategoryId(editing ? null : item.id);
                         setEditingCategoryName(categoryLabel(item));
@@ -1494,7 +1651,7 @@ accessibilityLabel={t.menu}
                       }}
                       accessibilityLabel={`${t.edit}: ${categoryLabel(item)}`}
                     >
-                      <Text style={styles.smallBtnText}>[ {t.edit} ]</Text>
+                      <ActionIcon name="edit" color={colors.text} />
                     </FeedbackPressable>
                     {editing ? (
                       <View style={styles.categoryEditBox}>
@@ -1517,16 +1674,16 @@ accessibilityLabel={t.menu}
                           </FeedbackPressable>
                           {item.id !== DEFAULT_CATEGORY_ID ? (
                             <FeedbackPressable
-                              style={[styles.btn, styles.flexBtn]}
+                              style={[styles.btn, styles.iconBtn]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${t.deleteCategory}: ${categoryLabel(item)}`}
                               onPress={() => {
                                 setDeletingCategoryId(item.id);
                                 setMoveToCategoryId(DEFAULT_CATEGORY_ID);
                                 setCategoryError("");
                               }}
                             >
-                              <Text style={styles.btnText}>
-                                {t.deleteCategory}
-                              </Text>
+                              <ActionIcon name="trash" color={colors.text} />
                             </FeedbackPressable>
                           ) : null}
                         </View>
@@ -1604,17 +1761,21 @@ accessibilityLabel={t.menu}
                 <Text style={styles.error}>{categoryError}</Text>
               ) : null}
               <FeedbackPressable
-                style={[styles.btn, styles.btnPrimary, styles.menuBtn]}
+                style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.iconBtnWide]}
                 onPress={handleCreateCategory}
+                accessibilityRole="button"
+                accessibilityLabel={`${t.create}: ${t.newCategory}`}
               >
-                <Text style={styles.btnPrimaryText}>{t.create}</Text>
+                <ActionIcon name="plus" color={colors.onPrimary} />
               </FeedbackPressable>
             </ScrollView>
             <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
+              style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
               onPress={() => setModal(null)}
+              accessibilityRole="button"
+              accessibilityLabel={t.close}
             >
-              <Text style={styles.btnText}>[ {t.close} ]</Text>
+              <ActionIcon name="close" color={colors.text} />
             </FeedbackPressable>
           </View>
         </KeyboardAvoidingView>
@@ -1649,14 +1810,14 @@ accessibilityLabel={t.menu}
                         {item.archived ? ` · ${t.archived}` : ""}
                       </Text>
                     </View>
-                    <FeedbackPressable style={styles.smallBtn} disabled={index === 0} onPress={() => handleMoveWallet(item.id, -1)} accessibilityLabel={`${t.moveUp}: ${walletLabel(item)}`}>
-                      <Text style={styles.smallBtnText}>[ ^ ]</Text>
+                    <FeedbackPressable style={styles.iconBtn} disabled={index === 0} onPress={() => handleMoveWallet(item.id, -1)} accessibilityLabel={`${t.moveUp}: ${walletLabel(item)}`}>
+                      <ActionIcon name="chevronUp" color={colors.text} />
                     </FeedbackPressable>
-                    <FeedbackPressable style={styles.smallBtn} disabled={index === balances.length - 1} onPress={() => handleMoveWallet(item.id, 1)} accessibilityLabel={`${t.moveDown}: ${walletLabel(item)}`}>
-                      <Text style={styles.smallBtnText}>[ v ]</Text>
+                    <FeedbackPressable style={styles.iconBtn} disabled={index === balances.length - 1} onPress={() => handleMoveWallet(item.id, 1)} accessibilityLabel={`${t.moveDown}: ${walletLabel(item)}`}>
+                      <ActionIcon name="chevronDown" color={colors.text} />
                     </FeedbackPressable>
                     <FeedbackPressable
-                      style={styles.smallBtn}
+                      style={styles.iconBtn}
                       onPress={() => {
                         setEditingWalletId(editing ? null : item.id);
                         setEditingWalletName(walletLabel(item));
@@ -1666,7 +1827,7 @@ accessibilityLabel={t.menu}
                       }}
                       accessibilityLabel={`${t.edit}: ${walletLabel(item)}`}
                     >
-                      <Text style={styles.smallBtnText}>[ {t.edit} ]</Text>
+                      <ActionIcon name="edit" color={colors.text} />
                     </FeedbackPressable>
                     {editing ? (
                       <View style={styles.categoryEditBox}>
@@ -1679,12 +1840,14 @@ accessibilityLabel={t.menu}
                           <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={() => handleSaveWallet(item.id)}>
                             <Text style={styles.btnPrimaryText}>{t.saveCategory}</Text>
                           </FeedbackPressable>
-                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => handleArchiveWallet(item)}>
-                            <Text style={styles.btnText}>{item.archived ? t.unarchive : t.archive}</Text>
+                          <FeedbackPressable style={[styles.btn, styles.iconBtn]} onPress={() => handleArchiveWallet(item)} accessibilityRole="button" accessibilityLabel={`${item.archived ? t.unarchive : t.archive}: ${walletLabel(item)}`}>
+                            <ActionIcon name={item.archived ? "unarchive" : "archive"} color={colors.text} />
                           </FeedbackPressable>
                         </View>
                         <FeedbackPressable
-                          style={[styles.btn, styles.menuBtn]}
+                          style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${t.deleteAccount}: ${walletLabel(item)}`}
                           onPress={() => {
                             if (walletsList.length <= 1) { setWalletFormError(t.lastAccount); return; }
                             setDeletingAccountId(item.id);
@@ -1693,7 +1856,7 @@ accessibilityLabel={t.menu}
                             setWalletFormError("");
                           }}
                         >
-                          <Text style={styles.btnText}>{t.deleteAccount}</Text>
+                          <ActionIcon name="trash" color={colors.text} />
                         </FeedbackPressable>
                         {deletingAccountId === item.id ? (
                           <View style={styles.categoryDeleteBox}>
@@ -1739,8 +1902,8 @@ accessibilityLabel={t.menu}
               <Text style={styles.label}>{t.openingBalance}</Text>
               <TextInput style={styles.input} value={newWalletOpening} onChangeText={setNewWalletOpening} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" onSubmitEditing={handleCreateWallet} />
               <Text style={styles.txMeta}>{t.openingBalanceHint}</Text>
-              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn]} onPress={handleCreateWallet}>
-                <Text style={styles.btnPrimaryText}>{t.create}</Text>
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.iconBtnWide]} onPress={handleCreateWallet} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newAccount}`}>
+                <ActionIcon name="plus" color={colors.onPrimary} />
               </FeedbackPressable>
 
               <Text style={styles.label}>{t.methods}</Text>
@@ -1757,14 +1920,14 @@ accessibilityLabel={t.menu}
                         {item.archived ? ` · ${t.archived}` : ""}
                       </Text>
                     </View>
-                    <FeedbackPressable style={styles.smallBtn} disabled={index === 0} onPress={() => handleMoveMethod(item.id, -1)} accessibilityLabel={`${t.moveUp}: ${methodLabel(item)}`}>
-                      <Text style={styles.smallBtnText}>[ ^ ]</Text>
+                    <FeedbackPressable style={styles.iconBtn} disabled={index === 0} onPress={() => handleMoveMethod(item.id, -1)} accessibilityLabel={`${t.moveUp}: ${methodLabel(item)}`}>
+                      <ActionIcon name="chevronUp" color={colors.text} />
                     </FeedbackPressable>
-                    <FeedbackPressable style={styles.smallBtn} disabled={index === methodsList.length - 1} onPress={() => handleMoveMethod(item.id, 1)} accessibilityLabel={`${t.moveDown}: ${methodLabel(item)}`}>
-                      <Text style={styles.smallBtnText}>[ v ]</Text>
+                    <FeedbackPressable style={styles.iconBtn} disabled={index === methodsList.length - 1} onPress={() => handleMoveMethod(item.id, 1)} accessibilityLabel={`${t.moveDown}: ${methodLabel(item)}`}>
+                      <ActionIcon name="chevronDown" color={colors.text} />
                     </FeedbackPressable>
                     <FeedbackPressable
-                      style={styles.smallBtn}
+                      style={styles.iconBtn}
                       onPress={() => {
                         setEditingMethodId(editing ? null : item.id);
                         setEditingMethodName(methodLabel(item));
@@ -1774,7 +1937,7 @@ accessibilityLabel={t.menu}
                       }}
                       accessibilityLabel={`${t.edit}: ${methodLabel(item)}`}
                     >
-                      <Text style={styles.smallBtnText}>[ {t.edit} ]</Text>
+                      <ActionIcon name="edit" color={colors.text} />
                     </FeedbackPressable>
                     {editing ? (
                       <View style={styles.categoryEditBox}>
@@ -1792,12 +1955,12 @@ accessibilityLabel={t.menu}
                           <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={() => handleSaveMethod(item.id)}>
                             <Text style={styles.btnPrimaryText}>{t.saveCategory}</Text>
                           </FeedbackPressable>
-                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => handleArchiveMethod(item)}>
-                            <Text style={styles.btnText}>{item.archived ? t.unarchive : t.archive}</Text>
+                          <FeedbackPressable style={[styles.btn, styles.iconBtn]} onPress={() => handleArchiveMethod(item)} accessibilityRole="button" accessibilityLabel={`${item.archived ? t.unarchive : t.archive}: ${methodLabel(item)}`}>
+                            <ActionIcon name={item.archived ? "unarchive" : "archive"} color={colors.text} />
                           </FeedbackPressable>
                         </View>
-                        <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={() => setDeletingMethodId(item.id)}>
-                          <Text style={styles.btnText}>{t.deleteMethod}</Text>
+                        <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={() => setDeletingMethodId(item.id)} accessibilityRole="button" accessibilityLabel={`${t.deleteMethod}: ${methodLabel(item)}`}>
+                          <ActionIcon name="trash" color={colors.text} />
                         </FeedbackPressable>
                         {deletingMethodId === item.id ? (
                           <View style={styles.categoryDeleteBox}>
@@ -1828,12 +1991,12 @@ accessibilityLabel={t.menu}
                 ))}
               </View>
               {walletFormError ? <Text style={styles.error}>{walletFormError}</Text> : null}
-              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn]} onPress={handleCreateMethod}>
-                <Text style={styles.btnPrimaryText}>{t.create}</Text>
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.iconBtnWide]} onPress={handleCreateMethod} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newMethod}`}>
+                <ActionIcon name="plus" color={colors.onPrimary} />
               </FeedbackPressable>
             </ScrollView>
-            <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={() => setModal(null)}>
-              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={() => setModal(null)} accessibilityRole="button" accessibilityLabel={t.close}>
+              <ActionIcon name="close" color={colors.text} />
             </FeedbackPressable>
           </View>
         </KeyboardAvoidingView>
@@ -1925,10 +2088,12 @@ accessibilityLabel="STOIC Profile"
             </FeedbackPressable>
 
             <FeedbackPressable
-              style={[styles.btn, styles.menuBtn]}
+              style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
               onPress={() => setModal(null)}
+              accessibilityRole="button"
+              accessibilityLabel={t.close}
             >
-              <Text style={styles.btnText}>[ {t.close} ]</Text>
+              <ActionIcon name="close" color={colors.text} />
             </FeedbackPressable>
           </View>
         </View>
@@ -1948,8 +2113,8 @@ accessibilityLabel="STOIC Profile"
           <View style={styles.sheet}>
             <Text style={styles.sheetTitle}>{t.reset}</Text>
             <Text style={styles.bodyText}>{t.resetBody}</Text>
-            <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={handleExportBackup}>
-              <Text style={styles.btnText}>{t.exportBackup}</Text>
+            <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={handleExportBackup} accessibilityRole="button" accessibilityLabel={t.exportBackup}>
+              <ActionIcon name="download" color={colors.text} />
             </FeedbackPressable>
             <Text style={styles.label}>{t.resetConfirmLabel}</Text>
             <TextInput
@@ -2003,10 +2168,10 @@ accessibilityLabel="STOIC Profile"
               </View>
               <FeedbackPressable
                 onPress={() => setStoicOpen(false)}
-                style={styles.smallBtn}
+                style={styles.iconBtn}
                 accessibilityLabel={t.close}
               >
-                <Text style={styles.smallBtnText}>[ {t.close} ]</Text>
+                <ActionIcon name="close" color={colors.text} />
               </FeedbackPressable>
             </View>
           </View>
@@ -2053,18 +2218,22 @@ accessibilityLabel="STOIC Profile"
               <StoicProfile />
 
               <FeedbackPressable
-                style={[styles.btn, styles.btnPrimary, styles.menuBtn]}
+                style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.iconBtnWide]}
                 onPress={handleProfileSync}
                 disabled={profileBusy}
+                accessibilityRole="button"
+                accessibilityLabel={t.syncNow}
               >
-                <Text style={styles.btnPrimaryText}>{t.syncNow}</Text>
+                <ActionIcon name="sync" color={colors.onPrimary} />
               </FeedbackPressable>
               <FeedbackPressable
-                style={[styles.btn, styles.menuBtn]}
+                style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
                 onPress={handleSignOut}
                 disabled={profileBusy}
+                accessibilityRole="button"
+                accessibilityLabel={t.signOut}
               >
-                <Text style={styles.btnText}>{t.signOut}</Text>
+                <ActionIcon name="signOut" color={colors.text} />
               </FeedbackPressable>
 
               <Text style={[styles.sectionTitle, styles.feedbackTitle]}>
@@ -2110,13 +2279,32 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     },
     h1: { ...font, fontSize: 26, color: C.text },
     subtitle: { ...font, fontSize: 13, color: C.text, marginTop: 4 },
-    smallBtn: {
+    // Botao de icone: icone centrado horizontal e verticalmente,
+    // area de toque confortavel (44x44).
+    iconBtn: {
+      width: 44,
+      height: 44,
       borderWidth: 1,
       borderColor: C.border,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      backgroundColor: C.background,
+      alignItems: "center",
+      justifyContent: "center",
     },
-    smallBtnText: { ...font, color: C.text, fontSize: 13 },
+    iconBtnSmall: {
+      width: 38,
+      height: 38,
+      borderWidth: 1,
+      borderColor: C.border,
+      backgroundColor: C.background,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    // Icone centrado num botao largo (fechar, criar, sincronizar...).
+    iconBtnWide: {
+      minHeight: 48,
+      alignItems: "center",
+      justifyContent: "center",
+    },
     card: {
       backgroundColor: C.surface,
       borderWidth: 1,
@@ -2197,7 +2385,6 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       marginBottom: 22,
     },
     plusBtnPressed: { opacity: 0.8 },
-    plusBtnText: { ...font, color: C.onPrimary, fontSize: 48, lineHeight: 56 },
     sectionTitle: {
       ...font,
       fontSize: 11,
@@ -2219,8 +2406,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     txDescription: { ...font, fontSize: 15, color: C.text },
     txMeta: { ...font, fontSize: 12, color: C.text, marginTop: 3 },
     txAmount: { ...font, fontSize: 15, color: C.text },
-    deleteBtn: { padding: 4 },
-    deleteBtnText: { ...font, fontSize: 13, color: C.text },
+    txActions: { gap: 6 },
     backdrop: {
       flex: 1,
       backgroundColor: C.overlay,
@@ -2281,6 +2467,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       paddingVertical: 12,
       paddingHorizontal: 12,
       alignItems: "center",
+      justifyContent: "center",
     },
     btnPrimary: { backgroundColor: C.primary },
     btnText: { ...font, color: C.text, fontSize: 14 },
