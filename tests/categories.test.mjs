@@ -73,7 +73,8 @@ test("header fixo fora da rolagem e perfil na ordem HIDRATE/CALC", () => {
   const headerAt = index.indexOf("styles.headerWrap");
   const scrollAt = index.indexOf("<ScrollView", headerAt);
   assert.ok(headerAt > 0 && scrollAt > headerAt);
-  assert.match(index, /edges=\{\["top", "left", "right"\]\}/);
+  // Inicial fixa: area segura inferior tambem, botoes acima do indicador.
+  assert.match(index, /edges=\{\["top", "left", "right", "bottom"\]\}/);
   assert.doesNotMatch(index, /StoicWindow/);
   const profileAt = index.indexOf("STOIC Profile");
   const balanceAt = index.indexOf("t.balanceLssrt", profileAt);
