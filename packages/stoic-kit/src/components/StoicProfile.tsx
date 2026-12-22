@@ -5,11 +5,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Image, Linking, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { fitAvatarImage } from "../avatarImage";
-import { pickImageFile } from "../keyFile";
+import { pickImageFile, pickKeyFile } from "../keyFile";
 import { kitTranslate, kitTranslateMessage } from "../i18n";
 import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
-import type { StoicProfile as StoicProfileData } from "../types";
+import type { StoicKeyFile, StoicProfile as StoicProfileData } from "../types";
 import { StoicUsername } from "./StoicCrown";
 import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
@@ -58,6 +58,7 @@ export function StoicProfile() {
   const [error, setError] = useState("");
   const [showDelete, setShowDelete] = useState(false);
   const [confirmName, setConfirmName] = useState("");
+  const [deleteKeyFile, setDeleteKeyFile] = useState<StoicKeyFile | null>(null);
   const [acknowledge, setAcknowledge] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -139,9 +140,16 @@ export function StoicProfile() {
       setError(t("Digite seu nome de usuario para confirmar"));
       return;
     }
+    if (!deleteKeyFile) {
+      setError(t("Escolher arquivo de chave"));
+      return;
+    }
     setDeleting(true); setError(""); setMessage("");
     try {
-      await client.deleteAccount({ confirmUsername: confirmName.trim() });
+      await client.deleteAccount({
+        confirmUsername: confirmName.trim(),
+        keyFile: deleteKeyFile,
+      });
       setMessage(t("Conta excluida."));
       await logout();
     } catch (err) {
@@ -223,6 +231,21 @@ export function StoicProfile() {
               autoCapitalize="none"
               autoCorrect={false}
               editable={!deleting}
+            />
+            <StoicButton
+              title={deleteKeyFile
+                ? `@${deleteKeyFile.username}`
+                : t("Escolher arquivo de chave")}
+              variant="secondary"
+              disabled={deleting}
+              onPress={async () => {
+                try {
+                  const picked = await pickKeyFile();
+                  if (picked) setDeleteKeyFile(picked);
+                } catch (err) {
+                  setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Arquivo de chave invalido."));
+                }
+              }}
             />
             <Pressable
               accessibilityRole="checkbox"

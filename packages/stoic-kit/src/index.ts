@@ -81,6 +81,7 @@ export { StoicCrown, StoicUsername } from "./components/StoicCrown";
 export { StoicName, StoicVerifiedBadge } from "./components/StoicVerified";
 export { isVerified, type Verifiable } from "./verifiedLogic";
 export { StoicButton } from "./components/StoicButton";
+export { StoicCardPinReset } from "./components/StoicCardPinReset";
 export {
   StoicChat,
   useStoicChatUnread,

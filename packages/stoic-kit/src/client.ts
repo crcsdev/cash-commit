@@ -282,7 +282,22 @@ export function createStoicClient(input: StoicConfigInput) {
      *  outra conta. Depois de excluir, a sessao local sai. */
     async deleteAccount(input: {
       confirmUsername: string;
+      keyFile: StoicKeyFile;
     }): Promise<{ deleted: boolean; alreadyDeleted?: boolean }> {
+      // Step-up: assina o desafio com a chave da conta; token
+      // vazado sozinho nao apaga a conta no servidor.
+      const { challenge } = await request<{ challenge: string }>(
+        "/auth/key/step-up/challenge",
+        {
+          method: "POST",
+          body: JSON.stringify({ purpose: "account-delete" }),
+        },
+        true,
+      );
+      const signature = nacl.sign.detached(
+        new TextEncoder().encode(`stoic-account-delete:${challenge}`),
+        fromBase64(input.keyFile.secretKey),
+      );
       const idempotencyKey =
         `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
       const result = await request<{ deleted: boolean; alreadyDeleted?: boolean }>(
@@ -293,6 +308,7 @@ export function createStoicClient(input: StoicConfigInput) {
             confirmUsername: input.confirmUsername,
             confirmText: "EXCLUIR",
             acknowledge: true,
+            signature: toBase64(signature),
             idempotencyKey,
             source: "app",
           }),
@@ -301,6 +317,44 @@ export function createStoicClient(input: StoicConfigInput) {
       );
       await AsyncStorage.multiRemove([keys.token, keys.username]);
       return result;
+    },
+
+    /** Esqueci a senha do cartao LSSRT: redefine assinando um
+     *  desafio do servidor com o arquivo de chave DESTA conta.
+     *  A sessao sozinha nao basta no servidor; a chave privada
+     *  assina aqui e nunca sai do aparelho. */
+    async resetCardPinWithKey(
+      keyFile: StoicKeyFile, pin: string,
+    ): Promise<void> {
+      if (keyFile.type !== "stoic-key" || !keyFile.username ||
+          !keyFile.secretKey) {
+        throw new Error("Arquivo de chave invalido.");
+      }
+      const username = await client.getUsername();
+      if (username && keyFile.username.toLowerCase() !==
+          username.toLowerCase()) {
+        const error = new Error(
+          "Arquivo de chave de outra conta.") as StoicApiError;
+        error.code = "key_account_mismatch";
+        throw error;
+      }
+      const { challenge } = await request<{ challenge: string }>(
+        "/wallet/card/reset/challenge", { method: "POST", body: "{}" }, true,
+      );
+      const message = new TextEncoder().encode(
+        `stoic-card-reset:${challenge}`);
+      const signature = nacl.sign.detached(
+        message, fromBase64(keyFile.secretKey));
+      const result = await request<{ token?: string }>(
+        "/wallet/card/reset", {
+          method: "POST",
+          body: JSON.stringify({ pin, signature: toBase64(signature) }),
+        }, true);
+      // O servidor expulsa sessoes antigas e devolve token novo
+      // para esta sessao continuar logada.
+      if (result.token) {
+        await AsyncStorage.setItem(keys.token, result.token);
+      }
     },
 
     // ----- Perfil (nome de exibição + foto, guardados na conta) -----
