@@ -43,28 +43,45 @@ import {
   categoryTotals,
   DEFAULT_CATEGORIES,
   DEFAULT_CATEGORY_ID,
+  DEFAULT_WALLETS,
+  DEFAULT_WALLET_ID,
   deleteCategory,
   isBuiltinCategoryId,
+  isBuiltinWalletId,
   makeCategory,
+  makeTransfer,
+  makeWallet,
   moveCategory,
+  moveWallet,
   formatMoney,
   makeTransaction,
   monthlySeries,
   monthTotals,
   parseAmountToCents,
+  parseSignedAmountToCents,
   renameCategory,
+  renameWallet,
   sanitizeCashData,
+  setWalletArchived,
+  setWalletOpeningBalance,
   sortTransactions,
-  totalBalanceCents,
+  totalCashBalanceCents,
   transactionsInMonth,
+  transfersInMonth,
+  walletBalances,
+  walletNameTaken,
   type CashData,
   type Category,
   type CategoryId,
   type Transaction,
   type TransactionType,
+  type Transfer,
+  type Wallet,
+  type WalletId,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | "categories" | null;
+type OpenModal = "commit" | "menu" | "categories" | "wallets" | null;
+type CommitMode = TransactionType | "transfer";
 
 // Feedback de clique padrao da casa: hover simples com mouse e
 // destaque momentaneo no toque/teclado, sem nada ficar marcado
@@ -102,6 +119,9 @@ export default function Index() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categoriesList, setCategoriesList] =
     useState<Category[]>(DEFAULT_CATEGORIES);
+  const [walletsList, setWalletsList] = useState<Wallet[]>(DEFAULT_WALLETS);
+  const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [walletFilter, setWalletFilter] = useState<WalletId | "all">("all");
   const [loaded, setLoaded] = useState(false);
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
@@ -120,7 +140,10 @@ export default function Index() {
 
   // Formulario do commit
   const [amount, setAmount] = useState("");
-  const [type, setType] = useState<TransactionType>("out");
+  const [type, setType] = useState<CommitMode>("out");
+  const [selectedWallet, setSelectedWallet] = useState<WalletId>(DEFAULT_WALLET_ID);
+  const [fromWallet, setFromWallet] = useState<WalletId>("bank");
+  const [toWallet, setToWallet] = useState<WalletId>(DEFAULT_WALLET_ID);
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<CategoryId>("other");
   const [formError, setFormError] = useState("");
@@ -132,6 +155,12 @@ export default function Index() {
   const [moveToCategoryId, setMoveToCategoryId] =
     useState<CategoryId>(DEFAULT_CATEGORY_ID);
   const [categoryError, setCategoryError] = useState("");
+  const [newWalletName, setNewWalletName] = useState("");
+  const [newWalletOpening, setNewWalletOpening] = useState("");
+  const [editingWalletId, setEditingWalletId] = useState<string | null>(null);
+  const [editingWalletName, setEditingWalletName] = useState("");
+  const [editingWalletOpening, setEditingWalletOpening] = useState("");
+  const [walletFormError, setWalletFormError] = useState("");
   // Saldo LSSRT do Perfil STOIC
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [walletError, setWalletError] = useState(false);
@@ -141,6 +170,10 @@ export default function Index() {
   transactionsRef.current = transactions;
   const categoriesRef = useRef<Category[]>(DEFAULT_CATEGORIES);
   categoriesRef.current = categoriesList;
+  const walletsRef = useRef<Wallet[]>(DEFAULT_WALLETS);
+  walletsRef.current = walletsList;
+  const transfersRef = useRef<Transfer[]>([]);
+  transfersRef.current = transfers;
 
   // Sync JSON (stoic.save/load): getData le do AsyncStorage na hora de
   // subir, entao o flush tardio (debounce, voltar ao app, logar)
@@ -155,6 +188,8 @@ export default function Index() {
     loadCashData().then((saved) => {
       setTransactions(saved.transactions);
       setCategoriesList(saved.categories);
+      setWalletsList(saved.wallets);
+      setTransfers(saved.transfers);
       setLoaded(true);
     });
   }, []);
@@ -164,6 +199,8 @@ export default function Index() {
       const clean = sanitizeCashData(next);
       setTransactions(clean.transactions);
       setCategoriesList(clean.categories);
+      setWalletsList(clean.wallets);
+      setTransfers(clean.transfers);
       void saveCashData(clean);
       if (sync) {
         void stoicData.save(clean).catch(() => {});
@@ -181,6 +218,8 @@ export default function Index() {
           version: 1,
           transactions: sortTransactions(next),
           categories: categoriesRef.current,
+          wallets: walletsRef.current,
+          transfers: transfersRef.current,
         },
         sync,
       );
@@ -194,26 +233,51 @@ export default function Index() {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
   }, [monthOffset]);
+  const filteredTransactions = useMemo(
+    () => walletFilter === "all" ? transactions : transactions.filter((tx) => tx.wallet === walletFilter),
+    [transactions, walletFilter],
+  );
   const totals = useMemo(
-    () => monthTotals(transactions, selectedMonth),
-    [transactions, selectedMonth],
+    () => monthTotals(filteredTransactions, selectedMonth),
+    [filteredTransactions, selectedMonth],
+  );
+  const balances = useMemo(
+    () => walletBalances({ wallets: walletsList, transactions, transfers }),
+    [walletsList, transactions, transfers],
   );
   const currentBalance = useMemo(
-    () => totalBalanceCents(transactions),
-    [transactions],
+    () => walletFilter === "all"
+      ? totalCashBalanceCents({ wallets: walletsList, transactions, transfers })
+      : balances.find((row) => row.wallet.id === walletFilter)?.balanceCents ?? 0,
+    [walletFilter, walletsList, transactions, transfers, balances],
   );
   const categories = useMemo(
-    () => categoryTotals(transactions, selectedMonth),
-    [transactions, selectedMonth],
+    () => categoryTotals(filteredTransactions, selectedMonth),
+    [filteredTransactions, selectedMonth],
   );
   const series = useMemo(
-    () => monthlySeries(transactions, selectedMonth, 6),
-    [transactions, selectedMonth],
+    () => monthlySeries(filteredTransactions, selectedMonth, 6),
+    [filteredTransactions, selectedMonth],
   );
   const monthTransactions = useMemo(
-    () => transactionsInMonth(transactions, selectedMonth),
-    [transactions, selectedMonth],
+    () => transactionsInMonth(filteredTransactions, selectedMonth),
+    [filteredTransactions, selectedMonth],
   );
+  const monthTransfers = useMemo(
+    () => transfersInMonth(
+      walletFilter === "all" ? transfers : transfers.filter((tr) => tr.fromWallet === walletFilter || tr.toWallet === walletFilter),
+      selectedMonth,
+    ),
+    [transfers, selectedMonth, walletFilter],
+  );
+  const monthItems = useMemo(
+    () => [
+      ...monthTransactions.map((tx) => ({ kind: "tx" as const, createdAt: tx.createdAt, id: tx.id, tx })),
+      ...monthTransfers.map((tr) => ({ kind: "transfer" as const, createdAt: tr.createdAt, id: tr.id, tr })),
+    ].sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)),
+    [monthTransactions, monthTransfers],
+  );
+  const activeWallets = walletsList.filter((w) => !w.archived);
   const chartMax = Math.max(
     1,
     ...series.flatMap((point) => [point.inCents, point.outCents]),
@@ -260,10 +324,22 @@ export default function Index() {
     [categoriesList, t],
   );
 
+  const walletLabel = useCallback(
+    (item: Wallet | WalletId): string => {
+      const found = typeof item === "string" ? walletsList.find((w) => w.id === item) : item;
+      if (found?.name) return found.name;
+      const id = found?.id ?? (item as string);
+      return isBuiltinWalletId(id) ? t.wallets[id] : id;
+    },
+    [walletsList, t],
+  );
+
   const currentData = (): Required<CashData> => ({
     version: 1,
     transactions: transactionsRef.current,
     categories: categoriesRef.current,
+    wallets: walletsRef.current,
+    transfers: transfersRef.current,
   });
 
   const handleCreateCategory = () => {
@@ -323,6 +399,38 @@ export default function Index() {
     setCategoryError("");
   };
 
+  const handleCreateWallet = () => {
+    const name = newWalletName.trim();
+    if (!name) return setWalletFormError(t.invalidWallet);
+    if (walletNameTaken(walletsRef.current, name, undefined, walletLabel)) return setWalletFormError(t.walletExists);
+    const opening = parseSignedAmountToCents(newWalletOpening);
+    if (opening === null) return setWalletFormError(t.invalidOpening);
+    const created = makeWallet(name, opening);
+    applyData({ ...currentData(), wallets: [...walletsRef.current, created] });
+    setNewWalletName(""); setNewWalletOpening(""); setWalletFormError(""); setSelectedWallet(created.id);
+  };
+  const handleSaveWallet = (id: string) => {
+    const name = editingWalletName.trim();
+    if (!name) return setWalletFormError(t.invalidWallet);
+    if (walletNameTaken(walletsRef.current, name, id, walletLabel)) return setWalletFormError(t.walletExists);
+    const opening = parseSignedAmountToCents(editingWalletOpening);
+    if (opening === null) return setWalletFormError(t.invalidOpening);
+    applyData({ ...currentData(), wallets: setWalletOpeningBalance(renameWallet(walletsRef.current, id, name), id, opening) });
+    setEditingWalletId(null); setWalletFormError("");
+  };
+  const handleMoveWallet = (id: string, direction: -1 | 1) => {
+    applyData({ ...currentData(), wallets: moveWallet(walletsRef.current, id, direction) });
+  };
+  const handleArchiveWallet = (item: Wallet) => {
+    const next = setWalletArchived(walletsRef.current, item.id, !item.archived);
+    applyData({ ...currentData(), wallets: next });
+    if (!item.archived && selectedWallet === item.id) {
+      const fallback = next.find((w) => !w.archived);
+      if (fallback) setSelectedWallet(fallback.id);
+    }
+    if (!item.archived && walletFilter === item.id) setWalletFilter("all");
+  };
+
   const refreshWallet = useCallback(async () => {
     if (!signedIn) {
       setWallet(null);
@@ -369,8 +477,14 @@ export default function Index() {
       setFormError(t.invalidAmount);
       return;
     }
-    const tx = makeTransaction({ amountCents, type, description, category });
-    applyTransactions([tx, ...transactionsRef.current]);
+    if (type === "transfer") {
+      if (fromWallet === toWallet) { setFormError(t.sameWallet); return; }
+      const tr = makeTransfer({ amountCents, fromWallet, toWallet, description });
+      applyData({ ...currentData(), transfers: [tr, ...transfersRef.current] });
+    } else {
+      const tx = makeTransaction({ amountCents, type, description, category, wallet: selectedWallet });
+      applyTransactions([tx, ...transactionsRef.current]);
+    }
     setAmount("");
     setDescription("");
     setFormError("");
@@ -379,6 +493,9 @@ export default function Index() {
 
   const handleDelete = (id: string) => {
     applyTransactions(transactionsRef.current.filter((tx) => tx.id !== id));
+  };
+  const handleDeleteTransfer = (id: string) => {
+    applyData({ ...currentData(), transfers: transfersRef.current.filter((tr) => tr.id !== id) });
   };
 
   const handleSyncNow = useCallback(async (): Promise<boolean> => {
@@ -450,10 +567,32 @@ accessibilityLabel={t.menu}
       >
         {/* ── Saldo atual + balanco do mes ── */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>{t.currentBalance}</Text>
+          <Text style={styles.cardTitle}>{walletFilter === "all" ? t.totalCash : walletLabel(walletFilter)}</Text>
           <Text style={styles.balance}>
             {formatMoney(currentBalance, language)}
           </Text>
+          <Text style={styles.label}>{t.byWallet}</Text>
+          <View style={styles.chips}>
+            <FeedbackPressable
+              style={[styles.chip, walletFilter === "all" && styles.btnPrimary]}
+              onPress={() => setWalletFilter("all")}
+            >
+              <Text style={walletFilter === "all" ? styles.btnPrimaryText : styles.btnText}>
+                {t.allWallets} · {formatMoney(totalCashBalanceCents({ wallets: walletsList, transactions, transfers }), language)}
+              </Text>
+            </FeedbackPressable>
+            {balances.map(({ wallet: item, balanceCents }) => (
+              <FeedbackPressable
+                key={item.id}
+                style={[styles.chip, walletFilter === item.id && styles.btnPrimary]}
+                onPress={() => setWalletFilter(walletFilter === item.id ? "all" : item.id)}
+              >
+                <Text style={walletFilter === item.id ? styles.btnPrimaryText : styles.btnText}>
+                  {walletLabel(item)}{item.archived ? ` (${t.archived})` : ""} · {formatMoney(balanceCents, language)}
+                </Text>
+              </FeedbackPressable>
+            ))}
+          </View>
           <View style={styles.monthNav}>
             <FeedbackPressable
               style={styles.smallBtn}
@@ -620,27 +759,48 @@ accessibilityLabel={t.menu}
 
         {/* ── Movimentacoes do mes selecionado ── */}
         <Text style={styles.sectionTitle}>{t.monthTransactions}</Text>
-        {loaded && monthTransactions.length === 0 ? (
+        {loaded && monthItems.length === 0 ? (
           <Text style={styles.bodyText}>
-            {transactions.length === 0 ? t.empty : t.emptyMonth}
+            {transactions.length === 0 && transfers.length === 0 ? t.empty : t.emptyMonth}
           </Text>
         ) : (
-          monthTransactions.map((tx) => (
-            <View key={tx.id} style={styles.txRow}>
+          monthItems.map((item) => item.kind === "tx" ? (
+            <View key={item.id} style={styles.txRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.txDescription}>
-                  {tx.description || categoryLabel(tx.category)}
+                  {item.tx.description || categoryLabel(item.tx.category)}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {categoryLabel(tx.category)} · {formatDate(tx.createdAt)}
+                  {categoryLabel(item.tx.category)} · {walletLabel(item.tx.wallet)} · {formatDate(item.tx.createdAt)}
                 </Text>
               </View>
               <Text style={styles.txAmount}>
-                {tx.type === "in" ? "+" : "−"}{" "}
-                {formatMoney(tx.amountCents, language)}
+                {item.tx.type === "in" ? "+" : "−"}{" "}
+                {formatMoney(item.tx.amountCents, language)}
               </Text>
               <FeedbackPressable
-                onPress={() => handleDelete(tx.id)}
+                onPress={() => handleDelete(item.tx.id)}
+                style={styles.deleteBtn}
+                accessibilityLabel={t.delete}
+              >
+                <Text style={styles.deleteBtnText}>[x]</Text>
+              </FeedbackPressable>
+            </View>
+          ) : (
+            <View key={item.id} style={styles.txRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.txDescription}>
+                  {item.tr.description || t.transfer}
+                </Text>
+                <Text style={styles.txMeta}>
+                  {t.transfer}: {walletLabel(item.tr.fromWallet)} → {walletLabel(item.tr.toWallet)} · {formatDate(item.tr.createdAt)}
+                </Text>
+              </View>
+              <Text style={styles.txAmount}>
+                {formatMoney(item.tr.amountCents, language)}
+              </Text>
+              <FeedbackPressable
+                onPress={() => handleDeleteTransfer(item.tr.id)}
                 style={styles.deleteBtn}
                 accessibilityLabel={t.delete}
               >
@@ -662,7 +822,7 @@ accessibilityLabel={t.menu}
           style={styles.backdrop}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <View style={styles.sheet}>
+          <ScrollView style={styles.sheet} keyboardShouldPersistTaps="handled">
             <Text style={styles.sheetTitle}>{t.newTransaction}</Text>
 
             <Text style={styles.label}>{t.amount}</Text>
@@ -677,7 +837,7 @@ accessibilityLabel={t.menu}
             />
 
             <View style={styles.row}>
-              {(["in", "out"] as TransactionType[]).map((option) => (
+              {(["in", "out", "transfer"] as CommitMode[]).map((option) => (
                 <FeedbackPressable
                   key={option}
                   style={[
@@ -692,7 +852,7 @@ accessibilityLabel={t.menu}
                       type === option ? styles.btnPrimaryText : styles.btnText
                     }
                   >
-                    {option === "in" ? `+ ${t.typeIn}` : `− ${t.typeOut}`}
+                    {option === "in" ? `+ ${t.typeIn}` : option === "out" ? `− ${t.typeOut}` : `⇄ ${t.typeTransfer}`}
                   </Text>
                 </FeedbackPressable>
               ))}
@@ -707,9 +867,38 @@ accessibilityLabel={t.menu}
               placeholderTextColor={colors.text}
             />
 
-            <Text style={styles.label}>{t.category}</Text>
-            <View style={styles.chips}>
-              {categoriesList.map((option) => (
+            {type === "transfer" ? (
+              <>
+                <Text style={styles.label}>{t.fromWallet}</Text>
+                <View style={styles.chips}>
+                  {activeWallets.map((option) => (
+                    <FeedbackPressable key={option.id} style={[styles.chip, fromWallet === option.id && styles.btnPrimary]} onPress={() => setFromWallet(option.id)}>
+                      <Text style={fromWallet === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+                <Text style={styles.label}>{t.toWallet}</Text>
+                <View style={styles.chips}>
+                  {activeWallets.map((option) => (
+                    <FeedbackPressable key={option.id} style={[styles.chip, toWallet === option.id && styles.btnPrimary]} onPress={() => setToWallet(option.id)}>
+                      <Text style={toWallet === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+              </>
+            ) : (
+              <>
+                <Text style={styles.label}>{t.wallet}</Text>
+                <View style={styles.chips}>
+                  {activeWallets.map((option) => (
+                    <FeedbackPressable key={option.id} style={[styles.chip, selectedWallet === option.id && styles.btnPrimary]} onPress={() => setSelectedWallet(option.id)}>
+                      <Text style={selectedWallet === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+                <Text style={styles.label}>{t.category}</Text>
+                <View style={styles.chips}>
+                  {categoriesList.map((option) => (
                 <FeedbackPressable
                   key={option.id}
                   style={[
@@ -727,9 +916,11 @@ accessibilityLabel={t.menu}
                   >
                     {categoryLabel(option)}
                   </Text>
-                </FeedbackPressable>
-              ))}
-            </View>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+              </>
+            )}
 
             {formError ? <Text style={styles.error}>{formError}</Text> : null}
 
@@ -747,7 +938,7 @@ accessibilityLabel={t.menu}
                 <Text style={styles.btnText}>{t.cancel}</Text>
               </FeedbackPressable>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
 
@@ -938,6 +1129,86 @@ accessibilityLabel={t.menu}
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* ── Modal: gerenciar formas de pagamento ── */}
+      <Modal
+        visible={modal === "wallets"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>{t.walletsManage}</Text>
+            <ScrollView style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+              {balances.map(({ wallet: item, balanceCents }, index) => {
+                const editing = editingWalletId === item.id;
+                return (
+                  <View key={item.id} style={styles.categoryManageRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.txDescription}>{walletLabel(item)}</Text>
+                      <Text style={styles.txMeta}>
+                        {formatMoney(balanceCents, language)}
+                        {item.archived ? ` · ${t.archived}` : ""}
+                      </Text>
+                    </View>
+                    <FeedbackPressable style={styles.smallBtn} disabled={index === 0} onPress={() => handleMoveWallet(item.id, -1)} accessibilityLabel={`${t.moveUp}: ${walletLabel(item)}`}>
+                      <Text style={styles.smallBtnText}>[ ^ ]</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable style={styles.smallBtn} disabled={index === balances.length - 1} onPress={() => handleMoveWallet(item.id, 1)} accessibilityLabel={`${t.moveDown}: ${walletLabel(item)}`}>
+                      <Text style={styles.smallBtnText}>[ v ]</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable
+                      style={styles.smallBtn}
+                      onPress={() => {
+                        setEditingWalletId(editing ? null : item.id);
+                        setEditingWalletName(walletLabel(item));
+                        setEditingWalletOpening((item.openingBalanceCents / 100).toFixed(2).replace(".", ","));
+                        setWalletFormError("");
+                      }}
+                      accessibilityLabel={`${t.edit}: ${walletLabel(item)}`}
+                    >
+                      <Text style={styles.smallBtnText}>[ {t.edit} ]</Text>
+                    </FeedbackPressable>
+                    {editing ? (
+                      <View style={styles.categoryEditBox}>
+                        <Text style={styles.label}>{t.walletName}</Text>
+                        <TextInput style={styles.input} value={editingWalletName} onChangeText={setEditingWalletName} placeholder={t.walletName} placeholderTextColor={colors.text} maxLength={40} />
+                        <Text style={styles.label}>{t.openingBalance}</Text>
+                        <TextInput style={styles.input} value={editingWalletOpening} onChangeText={setEditingWalletOpening} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
+                        <Text style={styles.txMeta}>{t.openingBalanceHint}</Text>
+                        <View style={styles.row}>
+                          <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={() => handleSaveWallet(item.id)}>
+                            <Text style={styles.btnPrimaryText}>{t.saveCategory}</Text>
+                          </FeedbackPressable>
+                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => handleArchiveWallet(item)}>
+                            <Text style={styles.btnText}>{item.archived ? t.unarchive : t.archive}</Text>
+                          </FeedbackPressable>
+                        </View>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+              <Text style={styles.label}>{t.newWallet}</Text>
+              <TextInput style={styles.input} value={newWalletName} onChangeText={setNewWalletName} placeholder={t.walletName} placeholderTextColor={colors.text} maxLength={40} />
+              <Text style={styles.label}>{t.openingBalance}</Text>
+              <TextInput style={styles.input} value={newWalletOpening} onChangeText={setNewWalletOpening} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" onSubmitEditing={handleCreateWallet} />
+              <Text style={styles.txMeta}>{t.openingBalanceHint}</Text>
+              {walletFormError ? <Text style={styles.error}>{walletFormError}</Text> : null}
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn]} onPress={handleCreateWallet}>
+                <Text style={styles.btnPrimaryText}>{t.create}</Text>
+              </FeedbackPressable>
+            </ScrollView>
+            <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={() => setModal(null)}>
+              <Text style={styles.btnText}>[ {t.close} ]</Text>
+            </FeedbackPressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* ── Modal: menu (tema, idioma e entrada unica STOIC) ── */}
       <Modal
         visible={modal === "menu"}
@@ -985,6 +1256,16 @@ accessibilityLabel={t.menu}
                 </FeedbackPressable>
               ))}
             </View>
+
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn]}
+              onPress={() => {
+                setWalletFormError("");
+                setModal("wallets");
+              }}
+            >
+              <Text style={styles.btnText}>{t.walletsManage}</Text>
+            </FeedbackPressable>
 
             <FeedbackPressable
               style={[styles.btn, styles.menuBtn]}

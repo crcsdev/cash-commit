@@ -13,17 +13,23 @@ import {
 
 const TRANSACTIONS_KEY = "@cash-commit/transactions:v1";
 const CATEGORIES_KEY = "@cash-commit/categories:v1";
+const WALLETS_KEY = "@cash-commit/wallets:v1";
+const TRANSFERS_KEY = "@cash-commit/transfers:v1";
 
 export async function loadCashData(): Promise<Required<CashData>> {
   try {
-    const [rawTx, rawCat] = await Promise.all([
+    const [rawTx, rawCat, rawWallets, rawTransfers] = await Promise.all([
       AsyncStorage.getItem(TRANSACTIONS_KEY),
       AsyncStorage.getItem(CATEGORIES_KEY),
+      AsyncStorage.getItem(WALLETS_KEY),
+      AsyncStorage.getItem(TRANSFERS_KEY),
     ]);
     return sanitizeCashData({
       version: 1,
       transactions: rawTx ? JSON.parse(rawTx) : [],
       categories: rawCat ? JSON.parse(rawCat) : undefined,
+      wallets: rawWallets ? JSON.parse(rawWallets) : undefined,
+      transfers: rawTransfers ? JSON.parse(rawTransfers) : undefined,
     });
   } catch {
     return sanitizeCashData(null);
@@ -35,6 +41,8 @@ export async function saveCashData(data: Required<CashData>): Promise<void> {
   await AsyncStorage.multiSet([
     [TRANSACTIONS_KEY, JSON.stringify(clean.transactions)],
     [CATEGORIES_KEY, JSON.stringify(clean.categories)],
+    [WALLETS_KEY, JSON.stringify(clean.wallets)],
+    [TRANSFERS_KEY, JSON.stringify(clean.transfers)],
   ]).catch(() => {});
 }
 

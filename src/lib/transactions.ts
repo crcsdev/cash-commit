@@ -39,7 +39,37 @@ export type Transaction = {
   type: TransactionType;
   description: string;
   category: CategoryId;
+  /** Forma de pagamento/carteira. Ausente em dados antigos = dinheiro. */
+  wallet: WalletId;
   /** ISO 8601 do momento do commit. */
+  createdAt: string;
+};
+
+export const WALLETS = ["cash", "bank", "pix", "card"] as const;
+export type BuiltinWalletId = (typeof WALLETS)[number];
+export type WalletId = string;
+export type Wallet = {
+  id: WalletId;
+  /** null em builtin = nome traduzido; renomear grava o escolhido. */
+  name: string | null;
+  /** Saldo inicial em centavos; nao e receita nem despesa. */
+  openingBalanceCents: number;
+  archived: boolean;
+};
+export const DEFAULT_WALLET_ID: BuiltinWalletId = "cash";
+export const DEFAULT_WALLETS: Wallet[] = WALLETS.map((id) => ({
+  id,
+  name: null,
+  openingBalanceCents: 0,
+  archived: false,
+}));
+
+export type Transfer = {
+  id: string;
+  amountCents: number;
+  fromWallet: WalletId;
+  toWallet: WalletId;
+  description: string;
   createdAt: string;
 };
 
@@ -49,7 +79,11 @@ export type CashData = {
   transactions: Transaction[];
   /** Ausente em dados antigos = categorias padrao. */
   categories?: Category[];
+  wallets?: Wallet[];
+  transfers?: Transfer[];
 };
+
+export type NormalizedCashData = Required<CashData>;
 
 export function isBuiltinCategoryId(
   value: unknown,
@@ -146,10 +180,10 @@ export function moveCategory(
  * protegida: excluir ela devolve os dados intactos.
  */
 export function deleteCategory(
-  data: Required<CashData>,
+  data: NormalizedCashData,
   id: string,
   moveToId: string = DEFAULT_CATEGORY_ID,
-): Required<CashData> {
+): NormalizedCashData {
   if (id === DEFAULT_CATEGORY_ID) return data;
   const destination = data.categories.some((c) => c.id === moveToId && c.id !== id)
     ? moveToId
@@ -161,6 +195,86 @@ export function deleteCategory(
       tx.category === id ? { ...tx, category: destination } : tx,
     ),
   };
+}
+
+
+const WALLET_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export function isBuiltinWalletId(value: unknown): value is BuiltinWalletId {
+  return typeof value === "string" && (WALLETS as readonly string[]).includes(value);
+}
+export function isWalletId(value: unknown): value is WalletId {
+  return typeof value === "string" && WALLET_ID_RE.test(value);
+}
+export function sanitizeWallets(value: unknown): Wallet[] {
+  if (!Array.isArray(value)) return DEFAULT_WALLETS.map((w) => ({ ...w }));
+  const seen = new Set<string>(); const result: Wallet[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<Wallet>;
+    if (!isWalletId(raw.id) || seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    result.push({
+      id: raw.id,
+      name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 40) : null,
+      openingBalanceCents: typeof raw.openingBalanceCents === "number" && Number.isFinite(raw.openingBalanceCents) ? Math.round(raw.openingBalanceCents) : 0,
+      archived: raw.archived === true,
+    });
+  }
+  if (!seen.has(DEFAULT_WALLET_ID)) result.unshift({ ...DEFAULT_WALLETS[0] });
+  // Pelo menos uma forma ativa para comitar.
+  if (result.every((w) => w.archived)) result[0].archived = false;
+  return result;
+}
+export function makeWallet(name: string, openingBalanceCents = 0): Wallet {
+  return { id: `wallet-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, name: name.trim().slice(0, 40), openingBalanceCents: Math.round(openingBalanceCents), archived: false };
+}
+export function walletNameTaken(wallets: readonly Wallet[], name: string, exceptId?: string, labelOf: (w: Wallet) => string = (w) => w.name ?? w.id): boolean {
+  const wanted = name.trim().toLocaleLowerCase();
+  return wallets.some((w) => w.id !== exceptId && labelOf(w).trim().toLocaleLowerCase() === wanted);
+}
+export function renameWallet(wallets: readonly Wallet[], id: string, name: string): Wallet[] {
+  const clean = name.trim().slice(0, 40);
+  return clean ? wallets.map((w) => w.id === id ? { ...w, name: clean } : w) : [...wallets];
+}
+export function moveWallet(wallets: readonly Wallet[], id: string, direction: -1 | 1): Wallet[] {
+  const i = wallets.findIndex((w) => w.id === id); const j = i + direction;
+  if (i < 0 || j < 0 || j >= wallets.length) return [...wallets];
+  const next = [...wallets]; [next[i], next[j]] = [next[j], next[i]]; return next;
+}
+export function setWalletOpeningBalance(wallets: readonly Wallet[], id: string, cents: number): Wallet[] {
+  return wallets.map((w) => w.id === id ? { ...w, openingBalanceCents: Math.round(cents) } : w);
+}
+export function setWalletArchived(wallets: readonly Wallet[], id: string, archived: boolean): Wallet[] {
+  if (archived && wallets.filter((w) => !w.archived).length <= 1) return [...wallets];
+  return wallets.map((w) => w.id === id ? { ...w, archived } : w);
+}
+export function makeTransfer(input: { amountCents: number; fromWallet: WalletId; toWallet: WalletId; description?: string; now?: Date }): Transfer {
+  const now = input.now ?? new Date();
+  return { id: `transfer-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, amountCents: Math.round(input.amountCents), fromWallet: input.fromWallet, toWallet: input.toWallet, description: (input.description ?? "").trim(), createdAt: now.toISOString() };
+}
+export function sanitizeTransfers(value: unknown, validWalletIds?: ReadonlySet<string>): Transfer[] {
+  if (!Array.isArray(value)) return [];
+  const result: Transfer[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const tr = item as Partial<Transfer>;
+    if (typeof tr.id !== "string" || !tr.id || typeof tr.amountCents !== "number" || !Number.isFinite(tr.amountCents) || tr.amountCents <= 0 || !isWalletId(tr.fromWallet) || !isWalletId(tr.toWallet) || tr.fromWallet === tr.toWallet || typeof tr.createdAt !== "string" || Number.isNaN(Date.parse(tr.createdAt))) continue;
+    if (validWalletIds && (!validWalletIds.has(tr.fromWallet) || !validWalletIds.has(tr.toWallet))) continue;
+    result.push({ id: tr.id, amountCents: Math.round(tr.amountCents), fromWallet: tr.fromWallet, toWallet: tr.toWallet, description: typeof tr.description === "string" ? tr.description : "", createdAt: tr.createdAt });
+  }
+  return result.sort((a,b)=>a.createdAt===b.createdAt?b.id.localeCompare(a.id):b.createdAt.localeCompare(a.createdAt));
+}
+export function walletBalanceCents(wallet: Wallet, transactions: readonly Transaction[], transfers: readonly Transfer[] = []): number {
+  let balance = wallet.openingBalanceCents;
+  for (const tx of transactions) if ((tx.wallet ?? DEFAULT_WALLET_ID) === wallet.id) balance += tx.type === "in" ? tx.amountCents : -tx.amountCents;
+  for (const tr of transfers) { if (tr.fromWallet === wallet.id) balance -= tr.amountCents; if (tr.toWallet === wallet.id) balance += tr.amountCents; }
+  return balance;
+}
+export function walletBalances(data: Pick<NormalizedCashData,"wallets"|"transactions"|"transfers">): { wallet: Wallet; balanceCents: number }[] {
+  return data.wallets.map((wallet) => ({ wallet, balanceCents: walletBalanceCents(wallet, data.transactions, data.transfers) }));
+}
+export function transfersInMonth(transfers: readonly Transfer[], month: Date): Transfer[] {
+  return transfers.filter((tr) => { const d = new Date(tr.createdAt); return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth(); });
 }
 
 /**
@@ -198,6 +312,17 @@ export function parseAmountToCents(input: string): number | null {
   return cents > 0 ? cents : null;
 }
 
+/** Saldo inicial: aceita zero e negativo, sem virar receita. */
+export function parseSignedAmountToCents(input: string): number | null {
+  const trimmed = input.trim();
+  if (!trimmed) return 0;
+  const negative = trimmed.startsWith("-");
+  const body = negative ? trimmed.slice(1) : trimmed.replace(/^\+/, "");
+  if (!body || /^0([.,]0{1,2})?$/.test(body.replace(/[R$\s]/g, ""))) return 0;
+  const cents = parseAmountToCents(body);
+  return cents === null ? null : negative ? -cents : cents;
+}
+
 const MONEY_LOCALES: Record<string, string> = {
   pt: "pt-BR", en: "en-US", es: "es", de: "de", it: "it", ja: "ja", he: "he",
 };
@@ -214,6 +339,7 @@ export function makeTransaction(input: {
   type: TransactionType;
   description: string;
   category: CategoryId;
+  wallet?: WalletId;
   now?: Date;
 }): Transaction {
   const now = input.now ?? new Date();
@@ -225,6 +351,7 @@ export function makeTransaction(input: {
     type: input.type,
     description: input.description.trim(),
     category: input.category,
+    wallet: input.wallet ?? DEFAULT_WALLET_ID,
     createdAt: now.toISOString(),
   };
 }
@@ -276,6 +403,11 @@ export function totalBalanceCents(
     balance += tx.type === "in" ? tx.amountCents : -tx.amountCents;
   }
   return balance;
+}
+
+/** Caixa total: saldos iniciais + entradas - saidas (transferencia nao muda). */
+export function totalCashBalanceCents(data: Pick<NormalizedCashData,"wallets"|"transactions"|"transfers">): number {
+  return walletBalances(data).reduce((sum, row) => sum + row.balanceCents, 0);
 }
 
 /** Movimentacoes do mes de `month` (fuso do aparelho), recentes primeiro. */
@@ -350,6 +482,7 @@ export function monthlySeries(
 export function sanitizeTransactions(
   value: unknown,
   validCategoryIds?: ReadonlySet<string>,
+  validWalletIds?: ReadonlySet<string>,
 ): Transaction[] {
   if (!Array.isArray(value)) return [];
   const result: Transaction[] = [];
@@ -380,21 +513,30 @@ export function sanitizeTransactions(
           : isBuiltinCategoryId(tx.category))
           ? tx.category
           : DEFAULT_CATEGORY_ID,
+      wallet:
+        isWalletId(tx.wallet) && (!validWalletIds || validWalletIds.has(tx.wallet))
+          ? tx.wallet
+          : DEFAULT_WALLET_ID,
       createdAt: tx.createdAt,
     });
   }
   return sortTransactions(result);
 }
 
-export function sanitizeCashData(value: unknown): Required<CashData> {
+export function sanitizeCashData(value: unknown): NormalizedCashData {
   const data = (value ?? {}) as Partial<CashData>;
   const categories = sanitizeCategories(data.categories);
+  const wallets = sanitizeWallets(data.wallets);
+  const walletIds = new Set(wallets.map((w) => w.id));
   return {
     version: 1,
     categories,
+    wallets,
+    transfers: sanitizeTransfers(data.transfers, walletIds),
     transactions: sanitizeTransactions(
       data.transactions,
       new Set(categories.map((c) => c.id)),
+      walletIds,
     ),
   };
 }
