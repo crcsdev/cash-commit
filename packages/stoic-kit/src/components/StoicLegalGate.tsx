@@ -6,15 +6,17 @@
 // neste aparelho (copia local) ou o servidor nao responde, o app
 // segue e a conferencia acontece na proxima abertura com rede.
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import type { StoicClient } from "../client";
 import { detectStoicLanguage, type StoicLanguage } from "../i18n";
 import { useStoicTheme } from "../theme";
@@ -116,6 +118,20 @@ export function StoicLegalGate({
   onSignOut: () => void | Promise<void>;
 }) {
   const { colors, spacing, radius, typography, fontFamily } = useStoicTheme();
+  // Area segura: o overlay cobre a tela inteira (inclusive sob a
+  // barra de status/notch no PWA black-translucent), entao o topo
+  // precisa somar o inset superior. Na web quem sabe o inset e o
+  // CSS env(); no nativo, o SafeAreaInsetsContext (null se o app
+  // nao tiver provider -- ai vale um respiro fixo de status bar).
+  const insets = useContext(SafeAreaInsetsContext);
+  const paddingTop =
+    Platform.OS === "web"
+      ? (`calc(env(safe-area-inset-top, 0px) + ${spacing.lg}px)` as unknown as number)
+      : (insets?.top ?? 48) + spacing.lg;
+  const paddingBottom =
+    Platform.OS === "web"
+      ? (`calc(env(safe-area-inset-bottom, 0px) + ${spacing.lg}px)` as unknown as number)
+      : (insets?.bottom ?? 0) + spacing.lg;
   // Sem idioma do app: segue o aparelho (7 idiomas, senao en).
   const lang: StoicLegalLanguage = language ?? detectStoicLanguage();
   const t = TEXT[lang];
@@ -176,7 +192,7 @@ export function StoicLegalGate({
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          { padding: spacing.lg, gap: spacing.md },
+          { paddingHorizontal: spacing.lg, paddingTop, paddingBottom, gap: spacing.md },
         ]}
       >
         <Text

@@ -11,7 +11,7 @@ import { useStoicTheme } from "../theme";
 
 type StoicButtonProps = Omit<PressableProps, "style" | "children"> & {
   title: string;
-  variant?: "primary" | "secondary";
+  variant?: "primary" | "secondary" | "danger";
   loading?: boolean;
   style?: ViewStyle;
   textStyle?: TextStyle;
@@ -28,6 +28,7 @@ export function StoicButton({
 }: StoicButtonProps) {
   const { colors, spacing, radius, typography, fontFamily } = useStoicTheme();
   const primary = variant === "primary";
+  const danger = variant === "danger";
   return (
     <Pressable
       {...props}
@@ -39,9 +40,9 @@ export function StoicButton({
           minHeight: 48,
           paddingHorizontal: spacing.md,
           paddingVertical: spacing.sm,
-          backgroundColor: primary ? colors.primary : colors.background,
+          backgroundColor: danger ? colors.danger : primary ? colors.primary : colors.background,
           borderWidth: 1,
-          borderColor: colors.border,
+          borderColor: danger ? colors.danger : colors.border,
           borderRadius: radius.pill,
           opacity: pressed ? 0.6 : 1,
         },
@@ -50,12 +51,12 @@ export function StoicButton({
       ]}
     >
       {loading ? (
-        <ActivityIndicator color={primary ? colors.onPrimary : colors.text} />
+        <ActivityIndicator color={primary || danger ? colors.onPrimary : colors.text} />
       ) : (
         <Text
           style={[
             {
-              color: primary ? colors.onPrimary : colors.text,
+              color: primary || danger ? colors.onPrimary : colors.text,
               fontSize: typography.body,
               fontFamily,
             },

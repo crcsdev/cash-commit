@@ -3,7 +3,7 @@
 // Extraído do ProfilePage.tsx do app STOIC; a foto é escolhida com o
 // expo-file-system, sem precisar do expo-document-picker.
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Image, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { fitAvatarImage } from "../avatarImage";
 import { pickImageFile } from "../keyFile";
 import { kitTranslate, kitTranslateMessage } from "../i18n";
@@ -39,6 +39,7 @@ export function StoicProfile() {
     avatarUri: cachedAvatarUri,
     accountCache,
     language,
+    logout,
   } = useStoic();
   const t = (pt: string) => kitTranslate(language, pt);
   const { colors, spacing, radius, fontFamily } = useStoicTheme();
@@ -55,6 +56,10 @@ export function StoicProfile() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [showDelete, setShowDelete] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
+  const [acknowledge, setAcknowledge] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!accountCache) setLoading(true);
@@ -128,6 +133,22 @@ export function StoicProfile() {
     } finally { setSaving(false); }
   }
 
+  async function handleDeleteAccount() {
+    if (!profile || deleting) return;
+    if (confirmName.trim().toLowerCase() !== profile.username.toLowerCase() || !acknowledge) {
+      setError(t("Digite seu nome de usuario para confirmar"));
+      return;
+    }
+    setDeleting(true); setError(""); setMessage("");
+    try {
+      await client.deleteAccount({ confirmUsername: confirmName.trim() });
+      setMessage(t("Conta excluida."));
+      await logout();
+    } catch (err) {
+      setError(kitTranslateMessage(language, err instanceof Error ? err.message : "Nao foi possivel excluir a conta."));
+    } finally { setDeleting(false); }
+  }
+
   const text = { color: colors.text, fontFamily };
   if (loading) {
     return (
@@ -182,6 +203,61 @@ export function StoicProfile() {
         disabled={saving}
         onPress={handleSaveName}
       />
+      <View style={{ gap: spacing.sm, marginTop: spacing.md }}>
+        <Text style={[text, { fontSize: 17 }]}>{t("Excluir conta")}</Text>
+        <Text style={text}>{t("Apaga a conta e os dados em todos os apps, de forma imediata e irreversivel. Saldo, itens, arquivos e selo sao perdidos.")}</Text>
+        {!showDelete ? (
+          <StoicButton
+            title={t("Excluir minha conta")}
+            variant="danger"
+            disabled={saving}
+            onPress={() => { setShowDelete(true); setError(""); setMessage(""); }}
+          />
+        ) : (
+          <>
+            <StoicTextField
+              label={t("Digite seu nome de usuario para confirmar")}
+              value={confirmName}
+              onChangeText={setConfirmName}
+              placeholder={profile?.username ?? ""}
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={!deleting}
+            />
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: acknowledge }}
+              onPress={() => setAcknowledge((v) => !v)}
+              style={({ pressed }) => [styles.checkRow, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Text style={[text, styles.checkBox, { borderColor: colors.border }]}>
+                {acknowledge ? "✓" : " "}
+              </Text>
+              <Text style={[text, { flex: 1 }]}>{t("Entendo que nao da para desfazer")}</Text>
+            </Pressable>
+            <StoicButton
+              title={t(deleting ? "Excluindo..." : "Excluir minha conta")}
+              variant="danger"
+              loading={deleting}
+              disabled={deleting}
+              onPress={handleDeleteAccount}
+            />
+            <StoicButton
+              title={t("Cancelar")}
+              variant="secondary"
+              disabled={deleting}
+              onPress={() => { setShowDelete(false); setConfirmName(""); setAcknowledge(false); }}
+            />
+          </>
+        )}
+        <Pressable
+          accessibilityRole="link"
+          onPress={() => Linking.openURL(language === "pt" ? "https://stoic.crcs.pro/excluir-conta" : "https://stoic.crcs.pro/delete-account")}
+          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, paddingVertical: 6 })}
+        >
+          <Text style={[text, { textDecorationLine: "underline" }]}>{t("Excluir pela pagina web")}</Text>
+        </Pressable>
+      </View>
       {message ? <Text style={text}>{message}</Text> : null}
       {error ? (
         <Text accessibilityRole="alert" style={{ color: colors.danger, fontFamily }}>
@@ -196,4 +272,6 @@ const styles = StyleSheet.create({
   center: { alignItems: "center", gap: 12, paddingVertical: 32 },
   avatar: { borderWidth: 1, alignSelf: "center" },
   avatarEmpty: { alignItems: "center", justifyContent: "center" },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
+  checkBox: { width: 24, height: 24, borderWidth: 1, borderRadius: 6, textAlign: "center", lineHeight: 22 },
 });

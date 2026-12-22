@@ -276,6 +276,33 @@ export function createStoicClient(input: StoicConfigInput) {
       await AsyncStorage.multiRemove([keys.token, keys.username]);
     },
 
+    /** Exclui a propria conta e os dados (imediato e irreversivel).
+     *  Confirmacao forte no servidor: username + palavra + ciencia.
+     *  A chave de idempotencia faz repetir a chamada nao apagar
+     *  outra conta. Depois de excluir, a sessao local sai. */
+    async deleteAccount(input: {
+      confirmUsername: string;
+    }): Promise<{ deleted: boolean; alreadyDeleted?: boolean }> {
+      const idempotencyKey =
+        `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+      const result = await request<{ deleted: boolean; alreadyDeleted?: boolean }>(
+        "/auth/account/delete",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            confirmUsername: input.confirmUsername,
+            confirmText: "EXCLUIR",
+            acknowledge: true,
+            idempotencyKey,
+            source: "app",
+          }),
+        },
+        true,
+      );
+      await AsyncStorage.multiRemove([keys.token, keys.username]);
+      return result;
+    },
+
     // ----- Perfil (nome de exibição + foto, guardados na conta) -----
 
     async getProfile(): Promise<StoicProfile> {
