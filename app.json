@@ -2,7 +2,7 @@
   "expo": {
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#FFFFFF",
+        "backgroundColor": "#FAFAFA",
         "foregroundImage": "./assets/images/icons/icon.png",
         "monochromeImage": "./assets/images/icons/adaptive-icon.png"
       },
@@ -24,7 +24,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#FFFFFF",
+          "backgroundColor": "#FAFAFA",
           "image": "./public/logo512.png",
           "imageWidth": 76
         }

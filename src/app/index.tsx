@@ -343,6 +343,7 @@ function ActionIcon({
 export default function Index() {
   const {
     colors,
+    mode: themeMode,
     fontFamily,
     preference: themePreference,
     setPreference: setThemePreference,
@@ -1561,9 +1562,12 @@ export default function Index() {
         </ScrollView>
 
           {/* ── Rodape fixo: Extrato + botao grande + ── */}
-          <View style={styles.homeActions}>
+          <View
+            key={"home-actions-" + themeMode}
+            style={[styles.homeActions, { backgroundColor: colors.background }]}
+          >
             <FeedbackPressable
-              style={styles.statementBtn}
+              style={[styles.statementBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={openStatement}
               accessibilityRole="button"
               accessibilityLabel={t.statement}
@@ -1574,6 +1578,7 @@ export default function Index() {
             <Pressable
               style={(state) => [
                 styles.plusBtn,
+                { backgroundColor: colors.primary, borderColor: colors.border },
                 (state.pressed ||
                   (state as { hovered?: boolean }).hovered) &&
                   styles.plusBtnPressed,

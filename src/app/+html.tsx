@@ -18,7 +18,7 @@ export default function Root({ children }: PropsWithChildren) {
           name="viewport"
           content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
         />
-        <meta name="theme-color" content="#FFFFFF" />
+        <meta name="theme-color" content="#FAFAFA" />
         {/* Barra de status solida na cor do tema (nunca
             black-translucent, que poe blur por cima do app). */}
         <meta
@@ -113,7 +113,7 @@ const themeBoot = `
       ((pref === 'system' || !pref) &&
         window.matchMedia &&
         window.matchMedia('(prefers-color-scheme: dark)').matches);
-    var color = dark ? '#000000' : '#FFFFFF';
+    var color = dark ? '#1B1B1B' : '#FAFAFA';
     document.documentElement.style.backgroundColor = color;
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', color);

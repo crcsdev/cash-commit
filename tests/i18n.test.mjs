@@ -50,7 +50,7 @@ test("seletor tem sistema + 7 idiomas, vizinhos intactos", () => {
   assert.match(index, /t\.close/);
   // idioma do app repassado ao kit STOIC (perfil nos 7 idiomas)
   const layout = read("src/app/_layout.tsx");
-  assert.match(layout, /<StoicProvider config=\{stoicConfig\} language=\{language\}>/);
+  assert.match(layout, /<StoicProvider config=\{stoicConfig\} language=\{language\} themeColors=\{cashThemeColors\}>/);
   // datas e moeda no locale do idioma
   assert.match(index, /HTML_LANG\[language\]/);
   const tx = read("src/lib/transactions.ts");
