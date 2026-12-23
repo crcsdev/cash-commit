@@ -12,11 +12,11 @@ function styleBody(name) {
   return block.slice(0, block.indexOf("},"));
 }
 
-test("categoria com gasto lista valor e porcentagem com espaco reservado", () => {
-  assert.match(styleBody("categoryCard"), /minHeight: 128/);
+test("categoria com gasto lista valor e porcentagem, altura natural", () => {
+  assert.doesNotMatch(styleBody("categoryCard"), /flex: 1|minHeight/);
   assert.match(index, /categoryShares\.get\(row\.category\)/);
-  assert.match(index, /styles\.categoryScrollContent/);
-  assert.doesNotMatch(index, /contentContainerStyle=\{styles\.sheetContent\}\n\s+nestedScrollEnabled\n\s+keyboardShouldPersistTaps="handled"\n\s+>\n\s+\{categories/);
+  assert.match(index, /styles\.categoryList/);
+  assert.doesNotMatch(index, /categoryScroll/);
 });
 
 test("chips de conta quebram linha sem corte", () => {
@@ -28,7 +28,7 @@ test("grafico com teto e respiro, barra nao sai do cartao", () => {
   assert.match(index, /chartHeight \* 0\.82/);
   assert.match(styleBody("chartBars"), /overflow: "hidden"/);
   assert.match(styleBody("chartCard"), /overflow: "hidden"/);
-  assert.match(index, /Math\.min\(52/);
+  assert.match(index, /chartHeight = 96/);
 });
 
 test("extrato com filtros recolhiveis e limpar facil", () => {

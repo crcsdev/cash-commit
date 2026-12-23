@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-// Pedido do Caio (2026-12-22): extrato fora da inicial (nao
-// tumultuar), inicial fixa sem rolagem com o que ja existia, e
-// formulario de adicionar sem estourar a largura do iPhone.
+// Pedidos do Caio (2026-12-22): extrato fora da inicial (nao
+// tumultuar), formulario sem estourar a largura, e depois scroll
+// liberado na inicial para cada bloco ter o tamanho necessario.
 const index = readFileSync(
   new URL("../src/app/index.tsx", import.meta.url), "utf8");
 const i18n = readFileSync(
@@ -21,17 +21,19 @@ function styleBody(name) {
   return block.slice(0, block.indexOf("},"));
 }
 
-test("inicial sem extrato e sem rolagem da pagina", () => {
+test("inicial sem extrato, com rolagem natural e rodape fixo", () => {
   assert.ok(homeStart > 0 && statementStart > homeStart);
   // Nada de lista de movimentacoes nem titulo do extrato na inicial.
   assert.doesNotMatch(home, /statementItems|monthTransactions|txRow/);
-  // Inicial e coluna fixa; rolagem so dentro do resumo por
-  // categoria, nunca a pagina inteira. Chips de conta quebram
-  // de linha sem corte (captura do Caio: bank escondido).
-  assert.match(home, /styles\.home/);
-  assert.match(styleBody("home"), /flex: 1/);
-  assert.match(styleBody("home"), /minHeight: 0/);
-  assert.match(home, /styles\.categoryScroll/);
+  // Inicial rola naturalmente; header e rodape ficam fora da
+  // rolagem. Categorias todas visiveis, sem rolagem interna.
+  // Chips de conta quebram de linha sem corte.
+  assert.match(home, /styles\.homeScroll/);
+  assert.match(home, /styles\.homeContent/);
+  assert.match(styleBody("homeScroll"), /flex: 1/);
+  assert.match(home, /styles\.categoryList/);
+  assert.doesNotMatch(home, /categoryScroll|nestedScrollEnabled/);
+  assert.ok(home.indexOf("styles.homeActions") > home.indexOf("</ScrollView>"));
   assert.doesNotMatch(index, /homeChipsScroll/);
   // O que ja existia continua: caixa total, saldos por conta,
   // grafico, resumo por categoria e botao adicionar.
@@ -41,14 +43,14 @@ test("inicial sem extrato e sem rolagem da pagina", () => {
   ]) {
     assert.ok(home.includes(kept), `sumiu da inicial: ${kept}`);
   }
-  // Grafico encolhe em tela baixa; area segura inferior respeitada.
-  assert.match(index, /chartHeight = Math\.max\(34/);
-  assert.match(index, /compactHome = windowHeight < 900/);
+  // Grafico em altura natural; area segura inferior respeitada.
+  assert.match(index, /chartHeight = 96/);
+  assert.doesNotMatch(index, /compactHome|homeCompact|chartHidden/);
   assert.match(index, /edges=\{\["top", "left", "right", "bottom"\]\}/);
   // Botoes de acao nao encolhem para fora da tela.
   assert.match(styleBody("homeActions"), /flexShrink: 0/);
-  assert.match(styleBody("categoryCard"), /flex: 1/);
-  assert.match(styleBody("categoryCard"), /minHeight: 128/);
+  assert.doesNotMatch(styleBody("categoryCard"), /flex: 1|minHeight/);
+  assert.match(styleBody("homeCard"), /padding: 16/);
 });
 
 test("extrato acessivel e completo, com filtros", () => {

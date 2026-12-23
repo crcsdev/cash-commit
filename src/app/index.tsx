@@ -21,7 +21,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
@@ -366,14 +365,11 @@ export default function Index() {
   const [walletFilter, setWalletFilter] = useState<string | "all">("all");
   const [methodFilter, setMethodFilter] = useState<string | "all">("all");
   const [categoryFilter, setCategoryFilter] = useState<string | "all">("all");
-  // Extrato em tela propria: a inicial fica fixa e limpa.
+  // Extrato em tela propria; a inicial rola naturalmente para
+  // cada cartao ter o tamanho necessario, sem espremer.
   const [screen, setScreen] = useState<"home" | "statement">("home");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const { height: windowHeight } = useWindowDimensions();
-  // Grafico encolhe em tela baixa para a inicial caber sem rolar;
-  // o essencial (total, contas, botoes) nunca sai da tela.
-  const chartHeight = Math.max(34, Math.min(52, Math.round((windowHeight - 620) * 0.3)));
-  const compactHome = windowHeight < 900;
+  const chartHeight = 96;
   const [loaded, setLoaded] = useState(false);
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
@@ -1364,11 +1360,17 @@ export default function Index() {
         </View>
       </View>
       {screen === "home" ? (
-        <View style={[styles.home, compactHome && styles.homeCompact]}>
+        <View style={styles.home}>
+        <ScrollView
+          style={styles.homeScroll}
+          contentContainerStyle={styles.homeContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
         {/* ── Saldo atual + balanco do mes ── */}
         <View style={[styles.card, styles.homeCard]}>
           <Text style={styles.cardTitle}>{walletFilter === "all" ? t.totalCash : walletLabel(walletFilter)}</Text>
-          <Text style={[styles.balance, compactHome && styles.balanceCompact]}>
+          <Text style={styles.balance}>
             {formatMoney(currentBalance, language)}
           </Text>
           <Text style={styles.label}>{t.byAccount}</Text>
@@ -1445,7 +1447,7 @@ export default function Index() {
         </View>
 
         {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}
-        <View style={[styles.card, styles.homeCard, styles.chartCard, conflict && compactHome && styles.chartHidden]}>
+        <View style={[styles.card, styles.homeCard, styles.chartCard]}>
           <View style={styles.chartHeader}>
             <Text style={[styles.cardTitle, styles.chartTitle]}>{t.chartTitle}</Text>
             <Text style={styles.chartLegend}>■ {t.monthIn} · □ {t.monthOut}</Text>
@@ -1493,13 +1495,7 @@ export default function Index() {
             <Text style={styles.cardTitle}>
               {t.byCategory} · {monthName}
             </Text>
-            <ScrollView
-              style={styles.categoryScroll}
-              contentContainerStyle={styles.categoryScrollContent}
-              nestedScrollEnabled
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
+            <View style={styles.categoryList}>
             {categories.length === 0 ? (
               <Text style={styles.bodyText}>{t.emptyMonth}</Text>
             ) : categories.map((row) => (
@@ -1533,7 +1529,7 @@ export default function Index() {
                 </Text>
               </View>
             ))}
-            </ScrollView>
+            </View>
         </View>
 
         {/* ── Conflito de sync ── */}
@@ -1557,11 +1553,12 @@ export default function Index() {
             </View>
           </View>
         ) : null}
+        </ScrollView>
 
-          {/* ── Extrato + botao grande + ── */}
+          {/* ── Rodape fixo: Extrato + botao grande + ── */}
           <View style={styles.homeActions}>
             <FeedbackPressable
-              style={[styles.statementBtn, compactHome && styles.homeActionCompact]}
+              style={styles.statementBtn}
               onPress={openStatement}
               accessibilityRole="button"
               accessibilityLabel={t.statement}
@@ -1572,7 +1569,6 @@ export default function Index() {
             <Pressable
               style={(state) => [
                 styles.plusBtn,
-                compactHome && styles.homeActionCompact,
                 (state.pressed ||
                   (state as { hovered?: boolean }).hovered) &&
                   styles.plusBtnPressed,
@@ -3059,41 +3055,45 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
       alignSelf: "center",
     },
-    // Inicial fixa: coluna de altura da tela, sem rolagem da
-    // pagina. Quem encolhe e o resumo por categoria (rola por
-    // dentro) e o grafico; total, contas e botoes ficam sempre.
+    // Inicial com rolagem natural (autorizado pelo Caio): cada
+    // cartao tem altura natural e respiro; header e rodape com
+    // Extrato/+ ficam fixos fora da rolagem.
     home: {
       flex: 1,
       minHeight: 0,
       width: "100%",
-      maxWidth: 640,
-      alignSelf: "center",
-      padding: 14,
-      paddingBottom: 12,
+      maxWidth: "100%",
     },
-    homeCompact: { padding: 12, paddingBottom: 10 },
-    homeCard: { padding: 14, marginBottom: 10, maxWidth: "100%", minWidth: 0, flexShrink: 0 },
-    chartCard: { flexShrink: 0, overflow: "hidden" },
-    // Tela baixa + conflito: grafico cede lugar, botoes ficam.
-    chartHidden: { display: "none" },
-    categoryCard: { flex: 1, minHeight: 128, marginBottom: 10 },
-    categoryScroll: { flex: 1, minHeight: 0 },
-    categoryScrollContent: { paddingBottom: 2, maxWidth: "100%", minWidth: 0 },
-    homeSpacer: { flex: 1, minHeight: 0 },
-    balanceCompact: { fontSize: 30 },
+    homeScroll: { flex: 1, minHeight: 0, width: "100%" },
+    homeContent: {
+      width: "100%",
+      maxWidth: 640,
+      minWidth: 0,
+      alignSelf: "center",
+      padding: 16,
+      paddingBottom: 6,
+    },
+    homeCard: { padding: 16, marginBottom: 12, maxWidth: "100%", minWidth: 0 },
+    chartCard: { overflow: "hidden" },
+    categoryCard: { marginBottom: 12 },
+    categoryList: { maxWidth: "100%", minWidth: 0 },
     homeActions: {
       flexDirection: "row",
       gap: 10,
       flexShrink: 0,
       width: "100%",
-      maxWidth: "100%",
+      maxWidth: 640,
+      alignSelf: "center",
       minWidth: 0,
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 12,
+      backgroundColor: C.background,
     },
-    homeActionCompact: { height: 56 },
     statementBtn: {
       flex: 1,
       minWidth: 0,
-      height: 56,
+      height: 64,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.surface,
@@ -3296,7 +3296,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       backgroundColor: C.primary,
       borderWidth: 1,
       borderColor: C.border,
-      height: 56,
+      height: 64,
       alignItems: "center",
       justifyContent: "center",
     },
