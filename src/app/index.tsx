@@ -405,7 +405,6 @@ export default function Index() {
   } | null>(null);
   const screenRef = useRef(screen);
   screenRef.current = screen;
-  const suppressPopRef = useRef(false);
   const restoreHome = useCallback(() => {
     const saved = homeReturnRef.current;
     if (saved) {
@@ -435,24 +434,23 @@ export default function Index() {
   }, [monthOffset, walletFilter, methodFilter, categoryFilter]);
   const closeStatement = useCallback(() => {
     restoreHome();
-    if (
-      Platform.OS === "web" &&
-      typeof window !== "undefined" &&
-      window.history.state?.cashCommitScreen === "statement"
-    ) {
-      // O voltar do botao tambem consome a entrada do historico,
-      // para o proximo voltar do navegador nao cair no extrato.
-      suppressPopRef.current = true;
-      window.history.back();
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      // Nunca history.back() aqui: no PWA do iOS voltar pelo
+      // historico pode recarregar/restaurar a pagina inteira e
+      // reaplicar o tema do sistema por cima da escolha manual
+      // (inicial toda preta ao voltar do extrato, relato do Caio
+      // em 2026-12-23). replaceState so limpa o marcador do
+      // extrato, sem navegar e sem tocar no tema.
+      window.history.replaceState(
+        { cashCommitScreen: "home" },
+        "",
+        window.location.href,
+      );
     }
   }, [restoreHome]);
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
     const onPopState = (event: PopStateEvent) => {
-      if (suppressPopRef.current) {
-        suppressPopRef.current = false;
-        return;
-      }
       if (screenRef.current === "statement") {
         restoreHome();
       } else if (event.state?.cashCommitScreen === "statement") {
@@ -1362,6 +1360,7 @@ export default function Index() {
       {screen === "home" ? (
         <View style={styles.home}>
         <ScrollView
+          key={loaded ? "home-loaded" : "home-loading"}
           style={styles.homeScroll}
           contentContainerStyle={styles.homeContent}
           keyboardShouldPersistTaps="handled"
@@ -1378,6 +1377,8 @@ export default function Index() {
             <FeedbackPressable
               style={[styles.chip, walletFilter === "all" && styles.btnPrimary]}
               onPress={() => setWalletFilter("all")}
+              accessibilityRole="button"
+              accessibilityState={{ selected: walletFilter === "all" }}
             >
               <Text style={walletFilter === "all" ? styles.btnPrimaryText : styles.btnText}>
                 {t.allWallets} · {formatMoney(totalCashBalanceCents({ accounts: walletsList, transactions, transfers }), language)}
@@ -1388,6 +1389,8 @@ export default function Index() {
                 key={item.id}
                 style={[styles.chip, walletFilter === item.id && styles.btnPrimary]}
                 onPress={() => setWalletFilter(walletFilter === item.id ? "all" : item.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: walletFilter === item.id }}
               >
                 <Text style={walletFilter === item.id ? styles.btnPrimaryText : styles.btnText}>
                   {walletLabel(item)}{item.archived ? ` (${t.archived})` : ""} · {formatMoney(balanceCents, language)}
@@ -1496,7 +1499,9 @@ export default function Index() {
               {t.byCategory} · {monthName}
             </Text>
             <View style={styles.categoryList}>
-            {categories.length === 0 ? (
+            {!loaded ? (
+              <Text style={styles.bodyText}>{t.balanceLoading}</Text>
+            ) : categories.length === 0 ? (
               <Text style={styles.bodyText}>{t.emptyMonth}</Text>
             ) : categories.map((row) => (
               <View key={row.category} style={styles.categoryRow}>
@@ -1685,6 +1690,8 @@ export default function Index() {
               <FeedbackPressable
                 style={[styles.chip, walletFilter === "all" && styles.btnPrimary]}
                 onPress={() => setWalletFilter("all")}
+                accessibilityRole="button"
+                accessibilityState={{ selected: walletFilter === "all" }}
               >
                 <Text style={walletFilter === "all" ? styles.btnPrimaryText : styles.btnText}>{t.allWallets}</Text>
               </FeedbackPressable>
@@ -1693,6 +1700,8 @@ export default function Index() {
                   key={item.id}
                   style={[styles.chip, walletFilter === item.id && styles.btnPrimary]}
                   onPress={() => setWalletFilter(walletFilter === item.id ? "all" : item.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: walletFilter === item.id }}
                 >
                   <Text style={walletFilter === item.id ? styles.btnPrimaryText : styles.btnText}>
                     {walletLabel(item)}{item.archived ? ` (${t.archived})` : ""}
@@ -1704,11 +1713,11 @@ export default function Index() {
               <>
                 <Text style={styles.label}>{t.methods}</Text>
                 <View style={styles.chips}>
-                  <FeedbackPressable style={[styles.chip, methodFilter === "all" && styles.btnPrimary]} onPress={() => setMethodFilter("all")}>
+                  <FeedbackPressable style={[styles.chip, methodFilter === "all" && styles.btnPrimary]} onPress={() => setMethodFilter("all")} accessibilityRole="button" accessibilityState={{ selected: methodFilter === "all" }}>
                     <Text style={methodFilter === "all" ? styles.btnPrimaryText : styles.btnText}>{t.allAccounts}</Text>
                   </FeedbackPressable>
                   {methodsList.map((item) => (
-                    <FeedbackPressable key={item.id} style={[styles.chip, methodFilter === item.id && styles.btnPrimary]} onPress={() => setMethodFilter(methodFilter === item.id ? "all" : item.id)}>
+                    <FeedbackPressable key={item.id} style={[styles.chip, methodFilter === item.id && styles.btnPrimary]} onPress={() => setMethodFilter(methodFilter === item.id ? "all" : item.id)} accessibilityRole="button" accessibilityState={{ selected: methodFilter === item.id }}>
                       <Text style={methodFilter === item.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(item)} → {walletLabel(item.accountId)}</Text>
                     </FeedbackPressable>
                   ))}
@@ -1717,7 +1726,7 @@ export default function Index() {
             ) : null}
             <Text style={styles.label}>{t.category}</Text>
             <View style={styles.chips}>
-              <FeedbackPressable style={[styles.chip, categoryFilter === "all" && styles.btnPrimary]} onPress={() => setCategoryFilter("all")}>
+              <FeedbackPressable style={[styles.chip, categoryFilter === "all" && styles.btnPrimary]} onPress={() => setCategoryFilter("all")} accessibilityRole="button" accessibilityState={{ selected: categoryFilter === "all" }}>
                 <Text style={categoryFilter === "all" ? styles.btnPrimaryText : styles.btnText}>{t.allAccounts}</Text>
               </FeedbackPressable>
               {categoriesList.map((item) => (
@@ -1725,6 +1734,8 @@ export default function Index() {
                   key={item.id}
                   style={[styles.chip, categoryFilter === item.id && styles.btnPrimary]}
                   onPress={() => setCategoryFilter(categoryFilter === item.id ? "all" : item.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: categoryFilter === item.id }}
                 >
                   <Text style={categoryFilter === item.id ? styles.btnPrimaryText : styles.btnText}>{categoryLabel(item)}</Text>
                 </FeedbackPressable>
@@ -3063,20 +3074,21 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minHeight: 0,
       width: "100%",
       maxWidth: "100%",
+      backgroundColor: C.background,
     },
     homeScroll: { flex: 1, minHeight: 0, width: "100%" },
     homeContent: {
       width: "100%",
-      maxWidth: 640,
       minWidth: 0,
-      alignSelf: "center",
+      flexGrow: 1,
+      alignItems: "center",
       padding: 16,
       paddingBottom: 6,
     },
-    homeCard: { padding: 16, marginBottom: 12, maxWidth: "100%", minWidth: 0 },
+    homeCard: { padding: 16, marginBottom: 12, width: "100%", maxWidth: 640, minWidth: 0 },
     chartCard: { overflow: "hidden" },
     categoryCard: { marginBottom: 12 },
-    categoryList: { maxWidth: "100%", minWidth: 0 },
+    categoryList: { width: "100%", maxWidth: "100%", minWidth: 0 },
     homeActions: {
       flexDirection: "row",
       gap: 10,
@@ -3110,7 +3122,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       flexShrink: 1,
       minWidth: 0,
     },
-    statementScreen: { flex: 1, minHeight: 0, width: "100%", maxWidth: "100%" },
+    statementScreen: { flex: 1, minHeight: 0, width: "100%", maxWidth: "100%", backgroundColor: C.background },
     statementHeader: {
       flexDirection: "row",
       alignItems: "center",
@@ -3203,7 +3215,8 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       borderColor: C.border,
       padding: 18,
       marginBottom: 14,
-      maxWidth: "100%",
+      width: "100%",
+      maxWidth: 640,
       minWidth: 0,
     },
     cardTitle: {
@@ -3272,7 +3285,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       borderColor: C.border,
     },
     chartLabel: { ...font, fontSize: 11, color: C.text, flexShrink: 1, minWidth: 0, textAlign: "center" },
-    categoryRow: { marginBottom: 10 },
+    categoryRow: { marginBottom: 10, width: "100%", maxWidth: "100%", minWidth: 0 },
     categoryHeader: {
       flexDirection: "row",
       justifyContent: "space-between",
@@ -3302,6 +3315,8 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     },
     plusBtnPressed: { opacity: 0.8 },
     sectionTitle: {
+      width: "100%",
+      maxWidth: 640,
       ...font,
       fontSize: 11,
       textTransform: "uppercase",
@@ -3320,7 +3335,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       paddingVertical: 10,
       marginBottom: 8,
       width: "100%",
-      maxWidth: "100%",
+      maxWidth: 640,
       minWidth: 0,
     },
     txDescription: { ...font, fontSize: 15, color: C.text, flexShrink: 1, minWidth: 0 },

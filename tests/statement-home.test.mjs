@@ -104,7 +104,7 @@ test("formulario e paineis cabem na largura estreita", () => {
     "categoryEditBox", "sheet", "sheetContent", "row", "txRow",
   ]) {
     const body = styleBody(style);
-    assert.match(body, /maxWidth: "100%"|maxWidth: 520/, style);
+    assert.match(body, /maxWidth: "100%"|maxWidth: (520|640)/, style);
     assert.match(body, /minWidth: 0/, style);
   }
   assert.match(styleBody("input"), /width: "100%"/);
