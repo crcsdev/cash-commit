@@ -45,6 +45,11 @@ export type Transaction = {
   methodId: PaymentMethodId | null;
   /** Nome da forma no momento do lançamento: apagar a forma não apaga o histórico. */
   methodName: string | null;
+  /** Cartão de crédito da compra; null = sai direto da conta. */
+  cardId: string | null;
+  cardName: string | null;
+  /** Número de parcelas da compra no cartão (1 = à vista). */
+  installments: number;
   /** Espelho legado da conta, para versão antiga do app não quebrar. */
   wallet: WalletId;
   /** ISO 8601 do momento do commit (editável: é a data do lançamento). */
@@ -74,6 +79,9 @@ export type TransactionSnapshot = {
   accountName: string | null;
   methodId: PaymentMethodId | null;
   methodName: string | null;
+  cardId: string | null;
+  cardName: string | null;
+  installments: number;
   createdAt: string;
   hasTime: boolean;
 };
@@ -109,8 +117,57 @@ export type PaymentMethod = {
   id: string;
   name: string | null;
   accountId: AccountId;
+  /** Ligada a um cartão de crédito: compra reserva, não sai da conta. */
+  cardId?: string | null;
   archived: boolean;
 };
+
+/** Como a compra no cartão mexe no caixa livre. */
+export type CardReserveMode = "reserve" | "pay";
+/**
+ * Cartão de crédito: conta especial com limite, fatura, fechamento
+ * e vencimento. Limite total = limite do banco + limite construído
+ * aplicando dinheiro (investimento da pessoa, separado do livre).
+ */
+export type CreditCard = {
+  id: string;
+  name: string | null;
+  /** Limite dado pelo banco, sem aplicação. */
+  bankLimitCents: number;
+  closingDay: number;
+  dueDay: number;
+  reserveMode: CardReserveMode;
+  /** Conta padrão para pagar a fatura e aplicar/resgatar. */
+  paymentAccountId: AccountId;
+  archived: boolean;
+};
+export type CardMovementKind = "payment" | "apply" | "redeem";
+/** Pagamento de fatura, aplicação no limite ou resgate. Nunca é despesa nova. */
+export type CardMovement = {
+  id: string;
+  kind: CardMovementKind;
+  cardId: string;
+  cardName: string | null;
+  accountId: AccountId;
+  amountCents: number;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  hasTime: boolean;
+  revisions: CardMovementRevision[];
+};
+export type CardMovementSnapshot = {
+  kind: CardMovementKind;
+  cardId: string;
+  cardName: string | null;
+  accountId: AccountId;
+  accountName: string | null;
+  amountCents: number;
+  description: string;
+  createdAt: string;
+  hasTime: boolean;
+};
+export type CardMovementRevision = { editedAt: string; before: CardMovementSnapshot; after: CardMovementSnapshot };
 export type PaymentMethodId = string;
 export const DEFAULT_METHODS: PaymentMethod[] = [
   { id: "cash", name: null, accountId: "cash", archived: false },
@@ -163,6 +220,8 @@ export type CashData = {
   /** Legado: formas com saldo da versão anterior. */
   wallets?: Wallet[];
   transfers?: Transfer[];
+  creditCards?: CreditCard[];
+  cardMovements?: CardMovement[];
   /** Momento do último reset: versão resetada vence dados antigos. */
   resetAt?: string | null;
 };
@@ -347,7 +406,7 @@ export function sanitizeMethods(value: unknown, accounts: readonly Account[]): P
     const raw = item as Partial<PaymentMethod>;
     if (!isWalletId(raw.id) || seen.has(raw.id)) continue;
     seen.add(raw.id);
-    result.push({ id: raw.id, name: cleanName(raw.name), accountId: accounts.some((a) => a.id === raw.accountId) ? (raw.accountId as string) : fallback, archived: raw.archived === true });
+    result.push({ id: raw.id, name: cleanName(raw.name), accountId: accounts.some((a) => a.id === raw.accountId) ? (raw.accountId as string) : fallback, cardId: isWalletId(raw.cardId) ? raw.cardId : null, archived: raw.archived === true });
   }
   return result;
 }
@@ -435,6 +494,8 @@ export function deleteAccount(
         toWallet: tr.toAccountId === id ? destinationId : tr.toAccountId,
       }))
       .filter((tr) => tr.fromAccountId !== tr.toAccountId),
+    cardMovements: (data.cardMovements ?? []).map((mv) => mv.accountId === id ? { ...mv, accountId: destinationId } : mv),
+    creditCards: (data.creditCards ?? []).map((c) => c.paymentAccountId === id ? { ...c, paymentAccountId: destinationId } : c),
     methods: linkedMethods === "relink"
       ? data.methods.map((m) => m.accountId === id ? { ...m, accountId: destinationId } : m)
       : data.methods,
@@ -454,6 +515,8 @@ export function resetCashData(now: Date = new Date()): NormalizedCashData {
     methods: DEFAULT_METHODS.map((m) => ({ ...m })),
     wallets: DEFAULT_ACCOUNTS.map((a) => ({ ...a })),
     transfers: [],
+    creditCards: [],
+    cardMovements: [],
     resetAt: now.toISOString(),
   };
 }
@@ -482,17 +545,20 @@ export function sanitizeTransfers(value: unknown, validAccountIds?: ReadonlySet<
   }
   return result.sort((a,b)=>a.createdAt===b.createdAt?b.id.localeCompare(a.id):b.createdAt.localeCompare(a.createdAt));
 }
-export function accountBalanceCents(account: Account, transactions: readonly Transaction[], transfers: readonly Transfer[] = []): number {
+export function accountBalanceCents(account: Account, transactions: readonly Transaction[], transfers: readonly Transfer[] = [], cardMovements: readonly CardMovement[] = []): number {
   let balance = account.openingBalanceCents;
-  for (const tx of transactions) if (tx.accountId === account.id) balance += tx.type === "in" ? tx.amountCents : -tx.amountCents;
+  // Compra no cartão não sai da conta na compra: reserva no caixa
+  // livre e só sai quando a fatura é paga (CardMovement payment).
+  for (const tx of transactions) if (!tx.cardId && tx.accountId === account.id) balance += tx.type === "in" ? tx.amountCents : -tx.amountCents;
   for (const tr of transfers) { if (tr.fromAccountId === account.id) balance -= tr.amountCents; if (tr.toAccountId === account.id) balance += tr.amountCents; }
+  for (const mv of cardMovements) if (mv.accountId === account.id) balance += mv.kind === "redeem" ? mv.amountCents : -mv.amountCents;
   return balance;
 }
 export function walletBalanceCents(wallet: Wallet, transactions: readonly Transaction[], transfers: readonly Transfer[] = []): number {
   return accountBalanceCents(wallet, transactions, transfers);
 }
-export function accountBalances(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers">): { account: Account; balanceCents: number }[] {
-  return data.accounts.map((account) => ({ account, balanceCents: accountBalanceCents(account, data.transactions, data.transfers) }));
+export function accountBalances(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"cardMovements">>): { account: Account; balanceCents: number }[] {
+  return data.accounts.map((account) => ({ account, balanceCents: accountBalanceCents(account, data.transactions, data.transfers, data.cardMovements ?? []) }));
 }
 export function walletBalances(data: Pick<NormalizedCashData,"wallets"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"accounts">>): { wallet: Wallet; balanceCents: number }[] {
   return (data.accounts ?? data.wallets).map((wallet) => ({ wallet, balanceCents: accountBalanceCents(wallet, data.transactions, data.transfers) }));
@@ -567,6 +633,9 @@ export function makeTransaction(input: {
   accountId?: AccountId;
   methodId?: PaymentMethodId | null;
   methodName?: string | null;
+  cardId?: string | null;
+  cardName?: string | null;
+  installments?: number;
   now?: Date;
   hasTime?: boolean;
 }): Transaction {
@@ -582,6 +651,9 @@ export function makeTransaction(input: {
     accountId: input.accountId ?? input.wallet ?? DEFAULT_ACCOUNT_ID,
     methodId: input.methodId ?? null,
     methodName: input.methodName ?? null,
+    cardId: input.cardId ?? null,
+    cardName: input.cardName ?? null,
+    installments: Math.max(1, Math.min(48, Math.round(input.installments ?? 1))),
     wallet: input.accountId ?? input.wallet ?? DEFAULT_WALLET_ID,
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
@@ -640,8 +712,8 @@ export function totalBalanceCents(
 }
 
 /** Caixa total: saldos iniciais + entradas - saidas (transferencia nao muda). */
-export function totalCashBalanceCents(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers">): number {
-  return accountBalances(data).reduce((sum, row) => sum + row.balanceCents, 0);
+export function totalCashBalanceCents(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements">>): number {
+  return cashSummary(data).totalCents;
 }
 
 /** Movimentacoes do mes de `month` (fuso do aparelho), recentes primeiro. */
@@ -716,6 +788,10 @@ export type PeriodExportLabels = {
   spent: string; percent: string; date: string; time: string; type: string;
   description: string; method: string; transfer: string; from: string;
   to: string; amount: string; noTime: string;
+  reserved?: string; free?: string; invested?: string; creditCards?: string;
+  card?: string; invoicePayment?: string; applyLimit?: string; redeemLimit?: string;
+  limit?: string; available?: string; invoice?: string; installments?: string;
+  cardLabel?: (id: string, snapshot?: string | null) => string;
   categoryLabel: (id: CategoryId) => string;
   accountLabel: (id: AccountId) => string;
   methodLabel: (tx: Transaction) => string;
@@ -737,7 +813,7 @@ const csvRow = (cells: (string | number)[]) => cells.map(csvCell).join(";");
  * nada sai daqui alem do arquivo que a pessoa baixar.
  */
 export function buildPeriodExportCsv(
-  data: Pick<NormalizedCashData, "accounts" | "transactions" | "transfers">,
+  data: Pick<NormalizedCashData, "accounts" | "transactions" | "transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements">>,
   start: Date,
   endExclusive: Date,
   labels: PeriodExportLabels,
@@ -752,10 +828,13 @@ export function buildPeriodExportCsv(
   const outCents = txs.filter((tx) => tx.type === "out").reduce((s, tx) => s + tx.amountCents, 0);
   const beforeEndTxs = data.transactions.filter((tx) => Date.parse(tx.createdAt) < endExclusive.getTime());
   const beforeEndTransfers = data.transfers.filter((tr) => Date.parse(tr.createdAt) < endExclusive.getTime());
+  const allMovements = data.cardMovements ?? [];
+  const beforeEndMovements = allMovements.filter((m) => Date.parse(m.createdAt) < endExclusive.getTime());
   const endBalances = data.accounts.map((account) => ({
     account,
-    balanceCents: accountBalanceCents(account, beforeEndTxs, beforeEndTransfers),
+    balanceCents: accountBalanceCents(account, beforeEndTxs, beforeEndTransfers, beforeEndMovements),
   }));
+  const summary = cashSummary({ accounts: data.accounts, transactions: beforeEndTxs, transfers: beforeEndTransfers, creditCards: data.creditCards ?? [], cardMovements: beforeEndMovements }, new Date(endExclusive.getTime()-1));
   const byCategory = new Map<CategoryId, CategoryTotals>();
   for (const tx of txs) {
     const row = byCategory.get(tx.category) ?? { category: tx.category, inCents: 0, outCents: 0, balanceCents: 0 };
@@ -778,10 +857,17 @@ export function buildPeriodExportCsv(
     csvRow([labels.monthIn, csvMoney(inCents)]),
     csvRow([labels.monthOut, csvMoney(outCents)]),
     csvRow([labels.balance, csvMoney(inCents - outCents)]),
-    csvRow([labels.totalCash, csvMoney(endBalances.reduce((s, r) => s + r.balanceCents, 0))]),
+    csvRow([labels.totalCash, csvMoney(summary.totalCents)]),
+    csvRow([labels.reserved ?? "reserved", csvMoney(summary.reservedCents)]),
+    csvRow([labels.free ?? "free", csvMoney(summary.freeCents)]),
+    csvRow([labels.invested ?? "invested", csvMoney(summary.investedCents)]),
     "",
     csvRow([labels.accounts, labels.balance]),
     ...endBalances.map((row) => csvRow([labels.accountLabel(row.account.id), csvMoney(row.balanceCents)])),
+    "",
+    csvRow([labels.creditCards ?? "credit cards", labels.limit ?? "limit", labels.invested ?? "invested", labels.invoice ?? "invoice", labels.reserved ?? "reserved", labels.available ?? "available"]),
+    ...(data.creditCards ?? []).map((card) => { const cs = creditCardSummary({ transactions: beforeEndTxs, cardMovements: beforeEndMovements }, card, new Date(endExclusive.getTime()-1));
+      return csvRow([labels.cardLabel ? labels.cardLabel(card.id, card.name) : (card.name ?? card.id), csvMoney(cs.totalLimitCents), csvMoney(cs.investedCents), csvMoney(cs.nextInvoiceCents), csvMoney(cs.reservedCents), csvMoney(cs.availableCents)]); }),
     "",
     csvRow([labels.category, labels.monthIn, labels.spent, labels.percent]),
     ...categoryRows.map((row) => csvRow([
@@ -791,9 +877,11 @@ export function buildPeriodExportCsv(
     "",
     csvRow([labels.date, labels.time, labels.type, labels.description, labels.category, labels.method, labels.account, labels.amount]),
   ];
+  const movements = allMovements.filter((m) => inPeriod(m.createdAt));
   const items = [
-    ...txs.map((tx) => ({ createdAt: tx.createdAt, id: tx.id, tx, tr: null as Transfer | null })),
-    ...transfers.map((tr) => ({ createdAt: tr.createdAt, id: tr.id, tx: null as Transaction | null, tr })),
+    ...txs.map((tx) => ({ createdAt: tx.createdAt, id: tx.id, tx, tr: null as Transfer | null, mv: null as CardMovement | null })),
+    ...transfers.map((tr) => ({ createdAt: tr.createdAt, id: tr.id, tx: null as Transaction | null, tr, mv: null as CardMovement | null })),
+    ...movements.map((mv) => ({ createdAt: mv.createdAt, id: mv.id, tx: null as Transaction | null, tr: null as Transfer | null, mv })),
   ].sort((a, b) => a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt));
   for (const item of items) {
     const when = local(item.createdAt);
@@ -803,8 +891,16 @@ export function buildPeriodExportCsv(
         when.date, tx.hasTime ? when.time : labels.noTime,
         tx.type === "in" ? labels.monthIn : labels.monthOut,
         tx.description, labels.categoryLabel(tx.category),
-        labels.methodLabel(tx), labels.accountLabel(tx.accountId),
+        labels.methodLabel(tx) + (tx.cardId ? ` · ${labels.card ?? "card"}: ${labels.cardLabel ? labels.cardLabel(tx.cardId, tx.cardName) : (tx.cardName ?? tx.cardId)}${(tx.installments ?? 1) > 1 ? ` · ${tx.installments}x` : ""}` : ""), labels.accountLabel(tx.accountId),
         csvMoney(tx.type === "in" ? tx.amountCents : -tx.amountCents),
+      ]));
+    } else if (item.mv) {
+      const mv = item.mv;
+      lines.push(csvRow([
+        when.date, mv.hasTime ? when.time : labels.noTime,
+        mv.kind === "payment" ? (labels.invoicePayment ?? "invoice payment") : mv.kind === "apply" ? (labels.applyLimit ?? "apply to limit") : (labels.redeemLimit ?? "redeem limit"),
+        mv.description, "", labels.cardLabel ? labels.cardLabel(mv.cardId, mv.cardName) : (mv.cardName ?? mv.cardId),
+        labels.accountLabel(mv.accountId), csvMoney(mv.kind === "redeem" ? mv.amountCents : -mv.amountCents),
       ]));
     } else if (item.tr) {
       const tr = item.tr;
@@ -889,6 +985,9 @@ export function sanitizeTransactions(
       accountId,
       methodId,
       methodName: cleanName(tx.methodName) ?? (method && method.name ? method.name : null),
+      cardId: isWalletId(tx.cardId) ? tx.cardId : null,
+      cardName: cleanName(tx.cardName),
+      installments: typeof tx.installments === "number" && Number.isFinite(tx.installments) ? Math.max(1, Math.min(48, Math.round(tx.installments))) : 1,
       wallet: accountId,
       createdAt: tx.createdAt,
       updatedAt: cleanIso(tx.updatedAt) ?? tx.createdAt,
@@ -912,14 +1011,19 @@ export function sanitizeCashData(value: unknown): NormalizedCashData {
     methods = Array.isArray(data.methods) ? sanitizeMethods(data.methods, accounts) : migrated.methods;
   }
   const accountIds = new Set(accounts.map((a) => a.id));
+  const creditCards = sanitizeCreditCards(data.creditCards, accounts);
+  const cardIds = new Set(creditCards.map((c) => c.id));
+  const cleanMethods = methods.map((m) => ({ ...m, cardId: m.cardId && cardIds.has(m.cardId) ? m.cardId : null }));
   return {
     version: 1,
     categories,
     accounts,
-    methods,
+    methods: cleanMethods,
     wallets: accounts.map((a) => ({ ...a })),
     transfers: sanitizeTransfers(data.transfers, accountIds),
-    transactions: sanitizeTransactions(data.transactions, new Set(categories.map((c) => c.id)), accounts, methods),
+    creditCards,
+    cardMovements: sanitizeCardMovements(data.cardMovements),
+    transactions: sanitizeTransactions(data.transactions, new Set(categories.map((c) => c.id)), accounts, cleanMethods),
     resetAt: typeof data.resetAt === "string" && !Number.isNaN(Date.parse(data.resetAt)) ? data.resetAt : null,
   };
 }
@@ -984,6 +1088,9 @@ function sanitizeTransactionSnapshot(
     accountName: cleanSnapshotName(raw.accountName),
     methodId: isWalletId(raw.methodId) ? raw.methodId : null,
     methodName: cleanSnapshotName(raw.methodName),
+    cardId: isWalletId(raw.cardId) ? raw.cardId : null,
+    cardName: cleanSnapshotName(raw.cardName),
+    installments: typeof raw.installments === "number" && Number.isFinite(raw.installments) ? Math.max(1, Math.min(48, Math.round(raw.installments))) : 1,
     createdAt: raw.createdAt as string,
     hasTime: cleanHasTime(raw.hasTime, raw.createdAt as string),
   };
@@ -1067,6 +1174,9 @@ export function transactionSnapshot(
     accountName: names.accountName ?? null,
     methodId: tx.methodId,
     methodName: tx.methodName,
+    cardId: tx.cardId ?? null,
+    cardName: tx.cardName ?? null,
+    installments: tx.installments ?? 1,
     createdAt: tx.createdAt,
     hasTime: tx.hasTime,
   };
@@ -1101,6 +1211,9 @@ export type TransactionPatch = {
   accountName?: string | null;
   methodId: PaymentMethodId | null;
   methodName: string | null;
+  cardId?: string | null;
+  cardName?: string | null;
+  installments?: number;
   createdAt: string;
   hasTime: boolean;
 };
@@ -1131,6 +1244,9 @@ export function editTransaction(
     accountName: patch.accountName ?? null,
     methodId: patch.methodId,
     methodName: patch.methodName,
+    cardId: patch.cardId ?? null,
+    cardName: patch.cardName ?? null,
+    installments: Math.max(1, Math.min(48, Math.round(patch.installments ?? 1))),
     createdAt: patch.createdAt,
     hasTime: patch.hasTime,
   };
@@ -1141,6 +1257,8 @@ export function editTransaction(
     before.category !== after.category ||
     before.accountId !== after.accountId ||
     before.methodId !== after.methodId ||
+    before.cardId !== after.cardId ||
+    before.installments !== after.installments ||
     before.createdAt !== after.createdAt ||
     before.hasTime !== after.hasTime;
   if (!changed) return data;
@@ -1154,6 +1272,9 @@ export function editTransaction(
     accountId: after.accountId,
     methodId: after.methodId,
     methodName: after.methodName,
+    cardId: after.cardId,
+    cardName: after.cardName,
+    installments: after.installments,
     wallet: after.accountId,
     createdAt: after.createdAt,
     updatedAt: editedIso,
@@ -1284,9 +1405,182 @@ export function mergeRevisionHistories(
       revisions: mergeRevisionLists(tr.revisions, rival.revisions),
     };
   });
+  const otherMv = new Map((other.cardMovements ?? []).map((mv) => [mv.id, mv]));
+  const cardMovements = (chosen.cardMovements ?? []).map((mv) => {
+    const rival = otherMv.get(mv.id);
+    if (!rival) return mv;
+    const winner = rival.updatedAt > mv.updatedAt ? rival : mv;
+    return { ...winner, revisions: mergeRevisionLists(mv.revisions, rival.revisions) };
+  });
   return {
     ...chosen,
     transactions: sortTransactions(transactions),
     transfers,
+    cardMovements,
   };
+}
+
+/* ── Cartão de crédito ─────────────────────────────────────────────
+ * Compra entra na categoria no mês da compra. No modo padrão
+ * (reservar na compra) o caixa livre cai na hora: tinha 100,
+ * gastou 30 no cartão, livre 70 e reservado para a fatura 30.
+ * Pagar a fatura sai da conta e limpa a reserva, sem despesa nova.
+ * Limite aplicado é investimento da pessoa ligado ao cartão.
+ */
+const clampDay = (v: unknown, fallback: number) =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.min(31, Math.round(v))) : fallback;
+export function sanitizeCreditCards(value: unknown, accounts: readonly Account[] = DEFAULT_ACCOUNTS): CreditCard[] {
+  if (!Array.isArray(value)) return [];
+  const fallback = accounts.find((a) => !a.archived)?.id ?? accounts[0]?.id ?? DEFAULT_ACCOUNT_ID;
+  const seen = new Set<string>(); const result: CreditCard[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<CreditCard>;
+    if (!isWalletId(raw.id) || seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    result.push({
+      id: raw.id, name: cleanName(raw.name),
+      bankLimitCents: Math.max(0, cleanCents(raw.bankLimitCents)),
+      closingDay: clampDay(raw.closingDay, 1), dueDay: clampDay(raw.dueDay, 10),
+      reserveMode: raw.reserveMode === "pay" ? "pay" : "reserve",
+      paymentAccountId: accounts.some((a) => a.id === raw.paymentAccountId) ? (raw.paymentAccountId as string) : fallback,
+      archived: raw.archived === true,
+    });
+  }
+  return result;
+}
+function sanitizeCardMovementSnapshot(value: unknown): CardMovementSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<CardMovementSnapshot>;
+  if ((raw.kind !== "payment" && raw.kind !== "apply" && raw.kind !== "redeem") ||
+    !isWalletId(raw.cardId) || !isWalletId(raw.accountId) ||
+    typeof raw.amountCents !== "number" || !Number.isFinite(raw.amountCents) || raw.amountCents <= 0 ||
+    !cleanIso(raw.createdAt)) return null;
+  return { kind: raw.kind, cardId: raw.cardId, cardName: cleanSnapshotName(raw.cardName),
+    accountId: raw.accountId, accountName: cleanSnapshotName(raw.accountName),
+    amountCents: Math.round(raw.amountCents), description: typeof raw.description === "string" ? raw.description : "",
+    createdAt: raw.createdAt as string, hasTime: cleanHasTime(raw.hasTime, raw.createdAt as string) };
+}
+export function sanitizeCardMovements(value: unknown): CardMovement[] {
+  if (!Array.isArray(value)) return [];
+  const result: CardMovement[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<CardMovement>;
+    const snap = sanitizeCardMovementSnapshot(raw);
+    if (!snap || typeof raw.id !== "string" || !raw.id) continue;
+    result.push({ id: raw.id, ...snap, updatedAt: cleanIso(raw.updatedAt) ?? snap.createdAt,
+      revisions: sanitizeRevisions(raw.revisions, sanitizeCardMovementSnapshot) });
+  }
+  return result.sort((a,b)=>a.createdAt===b.createdAt?b.id.localeCompare(a.id):b.createdAt.localeCompare(a.createdAt));
+}
+export function makeCreditCard(input: { name: string; bankLimitCents?: number; closingDay?: number; dueDay?: number; reserveMode?: CardReserveMode; paymentAccountId: AccountId }): CreditCard {
+  return { id: `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,10)}`,
+    name: input.name.trim().slice(0,40) || null, bankLimitCents: Math.max(0, Math.round(input.bankLimitCents ?? 0)),
+    closingDay: clampDay(input.closingDay,1), dueDay: clampDay(input.dueDay,10),
+    reserveMode: input.reserveMode ?? "reserve", paymentAccountId: input.paymentAccountId, archived: false };
+}
+export function makeCardMovement(input: { kind: CardMovementKind; cardId: string; cardName?: string|null; accountId: AccountId; amountCents: number; description?: string; now?: Date; hasTime?: boolean }): CardMovement {
+  const now = input.now ?? new Date();
+  return { id: `cardmv-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2,10)}`,
+    kind: input.kind, cardId: input.cardId, cardName: input.cardName ?? null, accountId: input.accountId,
+    amountCents: Math.round(input.amountCents), description: (input.description ?? "").trim(),
+    createdAt: now.toISOString(), updatedAt: now.toISOString(), hasTime: input.hasTime ?? true, revisions: [] };
+}
+export function cardNameTaken(cards: readonly CreditCard[], name: string, exceptId?: string, labelOf: (c: CreditCard)=>string=(c)=>c.name??c.id): boolean {
+  const wanted = name.trim().toLocaleLowerCase();
+  return cards.some((c)=>c.id!==exceptId && labelOf(c).trim().toLocaleLowerCase()===wanted);
+}
+export function updateCreditCard(cards: readonly CreditCard[], id: string, patch: Partial<CreditCard>): CreditCard[] {
+  return cards.map((c)=>c.id===id?{...c,...patch,id:c.id,
+    name: patch.name===undefined?c.name:cleanName(patch.name),
+    bankLimitCents: Math.max(0,Math.round(patch.bankLimitCents??c.bankLimitCents)),
+    closingDay: clampDay(patch.closingDay,c.closingDay), dueDay: clampDay(patch.dueDay,c.dueDay)}:c);
+}
+export function moveCreditCard(cards: readonly CreditCard[], id: string, direction: -1|1): CreditCard[] { return moveItem(cards,id,direction); }
+/** Apaga o cartão preservando histórico: compras e movimentos guardam o nome. */
+export function deleteCreditCard(data: NormalizedCashData, id: string, nameSnapshot: string): NormalizedCashData {
+  return { ...data, creditCards: data.creditCards.filter((c)=>c.id!==id),
+    methods: data.methods.map((m)=>m.cardId===id?{...m,cardId:null}:m),
+    transactions: data.transactions.map((tx)=>tx.cardId===id?{...tx,cardName:tx.cardName??nameSnapshot}:tx),
+    cardMovements: data.cardMovements.map((mv)=>mv.cardId===id?{...mv,cardName:mv.cardName??nameSnapshot}:mv) };
+}
+/**
+ * Forma cartão atual vira cartão de crédito: cria o cartão, liga a
+ * forma a ele e compras futuras reservam. Lançamentos antigos ficam
+ * como estavam (já saíram da conta), sem perder nada.
+ */
+export function convertMethodToCreditCard(data: NormalizedCashData, methodId: string, input: { name: string; bankLimitCents?: number; closingDay?: number; dueDay?: number; reserveMode?: CardReserveMode }): NormalizedCashData {
+  const method = data.methods.find((m)=>m.id===methodId);
+  if (!method || method.cardId) return data;
+  const card = makeCreditCard({ ...input, paymentAccountId: method.accountId });
+  return { ...data, creditCards: [...data.creditCards, card],
+    methods: data.methods.map((m)=>m.id===methodId?{...m,cardId:card.id}:m) };
+}
+const daysInMonth = (y:number,m:number)=>new Date(y,m+1,0).getDate();
+function dateOnDay(y:number,m:number,day:number,hour=12): Date { return new Date(y,m,Math.min(day,daysInMonth(y,m)),hour,0,0,0); }
+function addMonthsClamped(d:Date, months:number): Date {
+  const y=d.getFullYear(), m=d.getMonth()+months;
+  return dateOnDay(y,m,d.getDate(),d.getHours());
+}
+/** Vencimento da fatura que contém a compra. */
+export function invoiceDueDate(card: CreditCard, purchase: Date): Date {
+  const closesThisMonth = purchase.getDate() <= Math.min(card.closingDay, daysInMonth(purchase.getFullYear(),purchase.getMonth()));
+  const close = dateOnDay(purchase.getFullYear(), purchase.getMonth()+(closesThisMonth?0:1), card.closingDay);
+  const dueSameMonth = card.dueDay > card.closingDay;
+  return dateOnDay(close.getFullYear(), close.getMonth()+(dueSameMonth?0:1), card.dueDay);
+}
+export type InstallmentPart = { txId:string; index:number; count:number; amountCents:number; reserveAt:Date; dueAt:Date; paidCents:number; unpaidCents:number };
+export function cardInstallments(data: Pick<NormalizedCashData,"transactions"|"cardMovements">, card: CreditCard): InstallmentPart[] {
+  const parts: InstallmentPart[] = [];
+  for (const tx of data.transactions) {
+    if (tx.cardId!==card.id || tx.type!=="out") continue;
+    const count = Math.max(1, tx.installments ?? 1);
+    const base = Math.floor(tx.amountCents/count); const rest = tx.amountCents-base*count;
+    const purchase = new Date(tx.createdAt); const firstDue = invoiceDueDate(card,purchase);
+    for (let i=0;i<count;i++) parts.push({ txId:tx.id,index:i+1,count,
+      amountCents: base+(i<rest?1:0), reserveAt: addMonthsClamped(purchase,i),
+      dueAt: addMonthsClamped(firstDue,i), paidCents:0, unpaidCents:0 });
+  }
+  parts.sort((a,b)=>a.dueAt.getTime()-b.dueAt.getTime()||a.reserveAt.getTime()-b.reserveAt.getTime()||a.txId.localeCompare(b.txId)||a.index-b.index);
+  let paidPool = data.cardMovements.filter((m)=>m.cardId===card.id&&m.kind==="payment").reduce((s,m)=>s+m.amountCents,0);
+  for (const part of parts) { part.paidCents=Math.min(part.amountCents,paidPool); paidPool-=part.paidCents; part.unpaidCents=part.amountCents-part.paidCents; }
+  return parts;
+}
+export type CreditCardSummary = { card:CreditCard; investedCents:number; totalLimitCents:number; usedCents:number; availableCents:number;
+  unpaidCents:number; reservedCents:number; futureCommittedCents:number; nextInvoiceCents:number; nextDueAt:Date|null };
+export function creditCardSummary(data: Pick<NormalizedCashData,"transactions"|"cardMovements">, card: CreditCard, now: Date = new Date()): CreditCardSummary {
+  const investedCents = data.cardMovements.filter((m)=>m.cardId===card.id)
+    .reduce((s,m)=>s+(m.kind==="apply"?m.amountCents:m.kind==="redeem"?-m.amountCents:0),0);
+  const parts = cardInstallments(data,card);
+  const unpaidCents = parts.reduce((s,p)=>s+p.unpaidCents,0);
+  const reservedCents = card.reserveMode==="reserve" ? parts.filter((p)=>p.reserveAt<=now).reduce((s,p)=>s+p.unpaidCents,0) : 0;
+  const futureCommittedCents = parts.filter((p)=>p.reserveAt>now).reduce((s,p)=>s+p.unpaidCents,0);
+  const unpaidParts = parts.filter((p)=>p.unpaidCents>0);
+  const nextDueAt = unpaidParts.length?unpaidParts[0].dueAt:null;
+  const nextInvoiceCents = nextDueAt?unpaidParts.filter((p)=>p.dueAt.getFullYear()===nextDueAt.getFullYear()&&p.dueAt.getMonth()===nextDueAt.getMonth()).reduce((s,p)=>s+p.unpaidCents,0):0;
+  const totalLimitCents = card.bankLimitCents+Math.max(0,investedCents);
+  return { card, investedCents, totalLimitCents, usedCents:unpaidCents,
+    availableCents: totalLimitCents-unpaidCents, unpaidCents, reservedCents, futureCommittedCents, nextInvoiceCents, nextDueAt };
+}
+export type CashSummary = { accountsCents:number; investedCents:number; totalCents:number; reservedCents:number; freeCents:number; futureCommittedCents:number };
+export function cashSummary(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements">>, now: Date = new Date()): CashSummary {
+  const movements = data.cardMovements ?? [];
+  const accountsCents = data.accounts.reduce((s,a)=>s+accountBalanceCents(a,data.transactions,data.transfers,movements),0);
+  const summaries = (data.creditCards??[]).map((c)=>creditCardSummary({transactions:data.transactions,cardMovements:movements},c,now));
+  const investedCents = summaries.reduce((s,c)=>s+c.investedCents,0);
+  const reservedCents = summaries.reduce((s,c)=>s+c.reservedCents,0);
+  return { accountsCents, investedCents, totalCents: accountsCents+investedCents,
+    reservedCents, freeCents: accountsCents-reservedCents,
+    futureCommittedCents: summaries.reduce((s,c)=>s+c.futureCommittedCents,0) };
+}
+export function editCardMovement(data: NormalizedCashData, id: string,
+  patch: { amountCents:number; accountId:AccountId; accountName?:string|null; description:string; createdAt:string; hasTime:boolean },
+  editedAt: Date = new Date(), beforeAccountName: string|null = null): NormalizedCashData {
+  const current = data.cardMovements.find((m)=>m.id===id); if(!current) return data;
+  const before: CardMovementSnapshot = { kind:current.kind,cardId:current.cardId,cardName:current.cardName,accountId:current.accountId,accountName:beforeAccountName,amountCents:current.amountCents,description:current.description,createdAt:current.createdAt,hasTime:current.hasTime };
+  const after: CardMovementSnapshot = { ...before, accountId:patch.accountId, accountName:patch.accountName??null, amountCents:Math.round(patch.amountCents), description:patch.description.trim(), createdAt:patch.createdAt, hasTime:patch.hasTime };
+  if (before.amountCents===after.amountCents&&before.accountId===after.accountId&&before.description===after.description&&before.createdAt===after.createdAt&&before.hasTime===after.hasTime) return data;
+  const iso=editedAt.toISOString();
+  return { ...data, cardMovements: data.cardMovements.map((m)=>m.id===id?{...m,accountId:after.accountId,amountCents:after.amountCents,description:after.description,createdAt:after.createdAt,hasTime:after.hasTime,updatedAt:iso,revisions:[...m.revisions,{editedAt:iso,before,after}]}:m) };
 }

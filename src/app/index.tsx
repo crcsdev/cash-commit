@@ -44,6 +44,12 @@ import { loadCashData, saveCashData } from "../lib/storage";
 import {
   accountBalances,
   buildPeriodExportCsv,
+  cardNameTaken,
+  cashSummary,
+  convertMethodToCreditCard,
+  creditCardSummary,
+  deleteCreditCard,
+  editCardMovement,
   categoryNameTaken,
   categorySpendShares,
   categoryTotals,
@@ -61,11 +67,14 @@ import {
   isBuiltinCategoryId,
   isBuiltinWalletId,
   makeAccount,
+  makeCardMovement,
   makeCategory,
+  makeCreditCard,
   makeMethod,
   makeTransfer,
   methodNameTaken,
   moveCategory,
+  moveCreditCard,
   moveMethod,
   moveWallet,
   formatMoney,
@@ -86,13 +95,17 @@ import {
   setWalletOpeningBalance,
   sortTransactions,
   totalCashBalanceCents,
+  updateCreditCard,
   transactionsInMonth,
   transfersInMonth,
   walletNameTaken,
   type Account,
   type CashData,
   type Category,
+  type CardMovement,
+  type CardReserveMode,
   type CategoryId,
+  type CreditCard,
   type PaymentMethod,
   type Transaction,
   type TransactionType,
@@ -102,7 +115,7 @@ import {
 } from "../lib/transactions";
 
 type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | "export" | null;
-type EditingItem = { kind: "tx" | "transfer"; id: string } | null;
+type EditingItem = { kind: "tx" | "transfer" | "cardmv"; id: string } | null;
 
 // Data/hora locais em texto AAAA-MM-DD e HH:MM (fuso do aparelho).
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -363,6 +376,8 @@ export default function Index() {
   const [methodsList, setMethodsList] = useState<PaymentMethod[]>(DEFAULT_METHODS);
   const [resetAt, setResetAt] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<Transfer[]>([]);
+  const [cardsList, setCardsList] = useState<CreditCard[]>([]);
+  const [cardMovements, setCardMovements] = useState<CardMovement[]>([]);
   const [walletFilter, setWalletFilter] = useState<string | "all">("all");
   const [methodFilter, setMethodFilter] = useState<string | "all">("all");
   const [categoryFilter, setCategoryFilter] = useState<string | "all">("all");
@@ -492,6 +507,7 @@ export default function Index() {
   const [editingItem, setEditingItem] = useState<EditingItem>(null);
   const [historyItem, setHistoryItem] = useState<EditingItem>(null);
   const [category, setCategory] = useState<CategoryId>("other");
+  const [installmentsText, setInstallmentsText] = useState("1");
   const [formError, setFormError] = useState("");
   // Criacao rapida sem sair do commit: painel inline dentro da
   // mesma folha (sem empilhar Modal, que quebra no iPhone), para
@@ -529,6 +545,22 @@ export default function Index() {
   const [editingMethodId, setEditingMethodId] = useState<string | null>(null);
   const [editingMethodName, setEditingMethodName] = useState("");
   const [editingMethodAccount, setEditingMethodAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [newCardName, setNewCardName] = useState("");
+  const [newCardLimit, setNewCardLimit] = useState("");
+  const [newCardClosing, setNewCardClosing] = useState("1");
+  const [newCardDue, setNewCardDue] = useState("10");
+  const [newCardMode, setNewCardMode] = useState<CardReserveMode>("reserve");
+  const [newCardAccount, setNewCardAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editingCardName, setEditingCardName] = useState("");
+  const [editingCardLimit, setEditingCardLimit] = useState("");
+  const [editingCardClosing, setEditingCardClosing] = useState("1");
+  const [editingCardDue, setEditingCardDue] = useState("10");
+  const [editingCardMode, setEditingCardMode] = useState<CardReserveMode>("reserve");
+  const [editingCardAccount, setEditingCardAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
+  const [cardActionAmount, setCardActionAmount] = useState("");
+  const [cardActionAccount, setCardActionAccount] = useState<string>(DEFAULT_WALLET_ID);
   // Exportar caixa de um periodo: mes selecionado ou intervalo.
   const [exportPreset, setExportPreset] = useState<"month" | "custom">("month");
   const [exportStart, setExportStart] = useState("");
@@ -552,6 +584,10 @@ export default function Index() {
   transfersRef.current = transfers;
   const methodsRef = useRef<PaymentMethod[]>(DEFAULT_METHODS);
   methodsRef.current = methodsList;
+  const cardsRef = useRef<CreditCard[]>([]);
+  cardsRef.current = cardsList;
+  const cardMovementsRef = useRef<CardMovement[]>([]);
+  cardMovementsRef.current = cardMovements;
   const resetAtRef = useRef<string | null>(null);
   resetAtRef.current = resetAt;
 
@@ -572,6 +608,8 @@ export default function Index() {
       setMethodsList(saved.methods);
       setResetAt(saved.resetAt);
       setTransfers(saved.transfers);
+      setCardsList(saved.creditCards);
+      setCardMovements(saved.cardMovements);
       setLoaded(true);
     });
   }, []);
@@ -585,6 +623,8 @@ export default function Index() {
       setMethodsList(clean.methods);
       setResetAt(clean.resetAt);
       setTransfers(clean.transfers);
+      setCardsList(clean.creditCards);
+      setCardMovements(clean.cardMovements);
       void saveCashData(clean);
       if (sync) {
         void stoicData.save(clean).catch(() => {});
@@ -606,6 +646,8 @@ export default function Index() {
           methods: methodsRef.current,
           wallets: walletsRef.current,
           transfers: transfersRef.current,
+          creditCards: cardsRef.current,
+          cardMovements: cardMovementsRef.current,
           resetAt: resetAtRef.current,
         },
         sync,
@@ -631,14 +673,22 @@ export default function Index() {
     [filteredTransactions, selectedMonth],
   );
   const balances = useMemo(
-    () => accountBalances({ accounts: walletsList, transactions, transfers }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
-    [walletsList, transactions, transfers],
+    () => accountBalances({ accounts: walletsList, transactions, transfers, cardMovements }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
+    [walletsList, transactions, transfers, cardMovements],
   );
   const currentBalance = useMemo(
     () => walletFilter === "all"
-      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers })
+      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements })
       : balances.find((row) => row.wallet.id === walletFilter)?.balanceCents ?? 0,
-    [walletFilter, walletsList, transactions, transfers, balances],
+    [walletFilter, walletsList, transactions, transfers, balances, cardsList, cardMovements],
+  );
+  const cash = useMemo(
+    () => cashSummary({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements }),
+    [walletsList, transactions, transfers, cardsList, cardMovements],
+  );
+  const cardSummaries = useMemo(
+    () => cardsList.map((card) => creditCardSummary({ transactions, cardMovements }, card)),
+    [cardsList, transactions, cardMovements],
   );
   const categories = useMemo(
     () => categoryTotals(filteredTransactions, selectedMonth),
@@ -672,11 +722,28 @@ export default function Index() {
     ].sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)),
     [monthTransactions, monthTransfers],
   );
+  const monthCardMovements = useMemo(
+    () => cardMovements.filter((mv) => {
+      const d = new Date(mv.createdAt);
+      if (d.getFullYear() !== selectedMonth.getFullYear() || d.getMonth() !== selectedMonth.getMonth()) return false;
+      if (walletFilter !== "all" && mv.accountId !== walletFilter) return false;
+      if (methodFilter !== "all") {
+        const method = methodsList.find((m) => m.id === methodFilter);
+        if (!method?.cardId || method.cardId !== mv.cardId) return false;
+      }
+      return true;
+    }),
+    [cardMovements, selectedMonth, walletFilter, methodFilter, methodsList],
+  );
   const statementItems = useMemo(
-    () => categoryFilter === "all"
-      ? monthItems
-      : monthItems.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter),
-    [monthItems, categoryFilter],
+    () => {
+      const all = [
+        ...monthItems,
+        ...monthCardMovements.map((mv) => ({ kind: "cardmv" as const, createdAt: mv.createdAt, id: mv.id, mv })),
+      ].sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt));
+      return categoryFilter === "all" ? all : all.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter);
+    },
+    [monthItems, monthCardMovements, categoryFilter],
   );
   const activeWallets = walletsList.filter((w) => !w.archived);
   const activeMethods = methodsList.filter((m) => !m.archived && activeWallets.some((a) => a.id === m.accountId));
@@ -747,6 +814,14 @@ export default function Index() {
     [methodsList, t],
   );
 
+  const cardLabel = useCallback(
+    (item: CreditCard | string | null, snapshot?: string | null): string => {
+      if (snapshot) return snapshot;
+      const found = typeof item === "string" ? cardsList.find((c) => c.id === item) : item;
+      return found?.name ?? (typeof item === "string" ? item : "");
+    },
+    [cardsList],
+  );
   const currentData = (): Required<CashData> => ({
     version: 1,
     transactions: transactionsRef.current,
@@ -755,6 +830,8 @@ export default function Index() {
     methods: methodsRef.current,
     wallets: walletsRef.current,
     transfers: transfersRef.current,
+    creditCards: cardsRef.current,
+    cardMovements: cardMovementsRef.current,
     resetAt: resetAtRef.current,
   });
 
@@ -972,6 +1049,45 @@ export default function Index() {
     if (methodFilter === deletingMethodId) setMethodFilter("all");
     setDeletingMethodId(null); setEditingMethodId(null); setWalletFormError("");
   };
+
+  const parseDay = (text: string) => { const n = Number(text.trim()); return Number.isInteger(n) && n >= 1 && n <= 31 ? n : null; };
+  const handleCreateCard = () => {
+    const name = newCardName.trim();
+    const limit = newCardLimit.trim() ? parseSignedAmountToCents(newCardLimit) : 0;
+    const closing = parseDay(newCardClosing); const due = parseDay(newCardDue);
+    if (!name || limit === null || limit < 0 || !closing || !due) return setWalletFormError(t.invalidCard);
+    if (cardNameTaken(cardsRef.current, name, undefined, cardLabel)) return setWalletFormError(t.cardExists);
+    const card = makeCreditCard({ name, bankLimitCents: limit, closingDay: closing, dueDay: due, reserveMode: newCardMode, paymentAccountId: newCardAccount });
+    const method = makeMethod(name, newCardAccount);
+    applyData({ ...currentData(), creditCards: [...cardsRef.current, card], methods: [...methodsRef.current, { ...method, cardId: card.id }] });
+    setNewCardName(""); setNewCardLimit(""); setWalletFormError("");
+  };
+  const handleSaveCard = (id: string) => {
+    const name = editingCardName.trim();
+    const limit = editingCardLimit.trim() ? parseSignedAmountToCents(editingCardLimit) : 0;
+    const closing = parseDay(editingCardClosing); const due = parseDay(editingCardDue);
+    if (!name || limit === null || limit < 0 || !closing || !due) return setWalletFormError(t.invalidCard);
+    if (cardNameTaken(cardsRef.current, name, id, cardLabel)) return setWalletFormError(t.cardExists);
+    applyData({ ...currentData(), creditCards: updateCreditCard(cardsRef.current, id, { name, bankLimitCents: limit, closingDay: closing, dueDay: due, reserveMode: editingCardMode, paymentAccountId: editingCardAccount }) });
+    setEditingCardId(null); setWalletFormError("");
+  };
+  const handleCardAction = (card: CreditCard, kind: "payment" | "apply" | "redeem", presetCents?: number) => {
+    const amountCents = presetCents ?? parseAmountToCents(cardActionAmount);
+    if (!amountCents) return setWalletFormError(t.invalidAmount);
+    const mv = makeCardMovement({ kind, cardId: card.id, cardName: cardLabel(card), accountId: cardActionAccount, amountCents });
+    applyData({ ...currentData(), cardMovements: [mv, ...cardMovementsRef.current] });
+    setCardActionAmount(""); setWalletFormError("");
+  };
+  const handleConvertMethod = (method: PaymentMethod) => {
+    const next = convertMethodToCreditCard(currentData(), method.id, { name: methodLabel(method), bankLimitCents: 0, closingDay: 1, dueDay: 10, reserveMode: "reserve" });
+    applyData(next); setWalletFormError("");
+  };
+  const handleDeleteCard = () => {
+    if (!deletingCardId) return;
+    const card = cardsRef.current.find((c) => c.id === deletingCardId);
+    applyData(deleteCreditCard(currentData(), deletingCardId, card ? cardLabel(card) : deletingCardId));
+    setDeletingCardId(null); setEditingCardId(null); setWalletFormError("");
+  };
   // Baixar no web, compartilhar no nativo. O arquivo e gerado no
   // aparelho; nada e enviado para fora alem dele.
   const shareTextFile = async (name: string, content: string, mimeType: string) => {
@@ -1020,6 +1136,11 @@ export default function Index() {
       percent: t.percent, date: t.date, time: t.time, type: t.typeIn + "/" + t.typeOut,
       description: t.description, method: t.wallet, transfer: t.transfer,
       from: t.fromWallet, to: t.toWallet, amount: t.amount, noTime: t.noTime,
+      reserved: t.reservedCash, free: t.freeCash, invested: t.investedLimit,
+      creditCards: t.creditCards, card: t.creditCards, invoicePayment: t.invoicePayment,
+      applyLimit: t.applyLimit, redeemLimit: t.redeemLimit, limit: t.totalLimit,
+      available: t.availableLimit, invoice: t.currentInvoice,
+      cardLabel: (id, snapshot) => cardLabel(id, snapshot),
       categoryLabel: (id) => categoryLabel(id),
       accountLabel: (id) => walletLabel(id),
       methodLabel: (tx) => methodLabel(tx.methodId, tx.methodName),
@@ -1100,6 +1221,7 @@ export default function Index() {
     setCategory(tx.category);
     setSelectedMethod(tx.methodId);
     setSelectedAccount(tx.accountId);
+    setInstallmentsText(String(tx.installments ?? 1));
     const when = new Date(tx.createdAt);
     setDateText(localDateText(when));
     setTimeText(tx.hasTime ? localTimeText(when) : "");
@@ -1108,6 +1230,16 @@ export default function Index() {
     setModal("commit");
   };
 
+  const openEditCardMovement = (mv: CardMovement) => {
+    setEditingItem({ kind: "cardmv", id: mv.id });
+    setAmount((mv.amountCents / 100).toFixed(2));
+    setDescription(mv.description);
+    setSelectedAccount(mv.accountId);
+    const when = new Date(mv.createdAt);
+    setDateText(localDateText(when));
+    setTimeText(mv.hasTime ? localTimeText(when) : "");
+    setFormError(""); closeQuickCreate(); setModal("commit");
+  };
   const openEditTransfer = (tr: Transfer) => {
     setEditingItem({ kind: "transfer", id: tr.id });
     setAmount((tr.amountCents / 100).toFixed(2));
@@ -1134,7 +1266,13 @@ export default function Index() {
       setFormError(t.invalidDate);
       return;
     }
-    if (type === "transfer") {
+    if (editingItem?.kind === "cardmv") {
+      const original = cardMovementsRef.current.find((mv) => mv.id === editingItem.id);
+      applyData(editCardMovement(currentData(), editingItem.id, {
+        amountCents, accountId: selectedAccount, accountName: walletLabel(selectedAccount),
+        description, createdAt: when.iso, hasTime: when.hasTime,
+      }, new Date(), original ? walletLabel(original.accountId) : null));
+    } else if (type === "transfer") {
       if (fromWallet === toWallet) { setFormError(t.sameAccount); return; }
       if (editingItem?.kind === "transfer") {
         const original = transfersRef.current.find((tr) => tr.id === editingItem.id);
@@ -1165,6 +1303,8 @@ export default function Index() {
       const accountId = method?.accountId ?? (walletsList.some((a) => a.id === selectedAccount) ? selectedAccount : activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
       const methodId = method?.id ?? (keepOriginalMethod ? original.methodId : null);
       const methodName = method ? methodLabel(method) : keepOriginalMethod ? original.methodName : null;
+      const card = type === "out" && method?.cardId ? cardsList.find((c) => c.id === method.cardId) ?? null : null;
+      const installments = card ? Math.max(1, Math.min(48, Math.round(Number(installmentsText) || 1))) : 1;
       if (original) {
         applyData(editTransaction(currentData(), original.id, {
           amountCents,
@@ -1176,6 +1316,9 @@ export default function Index() {
           accountName: walletLabel(accountId),
           methodId,
           methodName,
+          cardId: card?.id ?? null,
+          cardName: card ? cardLabel(card) : null,
+          installments,
           createdAt: when.iso,
           hasTime: when.hasTime,
         }, new Date(), {
@@ -1183,7 +1326,7 @@ export default function Index() {
           accountName: walletLabel(original.accountId),
         }));
       } else {
-        const tx = makeTransaction({ amountCents, type, description, category, accountId, methodId, methodName, now: new Date(when.iso), hasTime: when.hasTime });
+        const tx = makeTransaction({ amountCents, type, description, category, accountId, methodId, methodName, cardId: card?.id ?? null, cardName: card ? cardLabel(card) : null, installments, now: new Date(when.iso), hasTime: when.hasTime });
         applyTransactions([tx, ...transactionsRef.current]);
       }
     }
@@ -1197,6 +1340,9 @@ export default function Index() {
 
   const handleDelete = (id: string) => {
     applyTransactions(transactionsRef.current.filter((tx) => tx.id !== id));
+  };
+  const handleDeleteCardMovement = (id: string) => {
+    applyData({ ...currentData(), cardMovements: cardMovementsRef.current.filter((mv) => mv.id !== id) });
   };
   const handleDeleteTransfer = (id: string) => {
     applyData({ ...currentData(), transfers: transfersRef.current.filter((tr) => tr.id !== id) });
@@ -1286,6 +1432,8 @@ export default function Index() {
       lines.push(`${t.category}: ${before.categoryName ?? categoryLabel(before.category)} → ${after.categoryName ?? categoryLabel(after.category)}`);
     if (before.methodId !== after.methodId || before.methodName !== after.methodName)
       lines.push(`${t.wallet}: ${before.methodName ?? (before.methodId ? methodLabel(before.methodId) : "—")} → ${after.methodName ?? (after.methodId ? methodLabel(after.methodId) : "—")}`);
+    if (before.cardId !== after.cardId || before.installments !== after.installments)
+      lines.push(`${t.creditCards}: ${before.cardName ?? "—"} ${before.installments}x → ${after.cardName ?? "—"} ${after.installments}x`);
     if (before.accountId !== after.accountId)
       lines.push(`${t.account}: ${before.accountName ?? walletLabel(before.accountId)} → ${after.accountName ?? walletLabel(after.accountId)}`);
     if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime)
@@ -1309,6 +1457,15 @@ export default function Index() {
     return lines;
   };
 
+  const cardMovementRevisionLines = (revision: CardMovement["revisions"][number]): string[] => {
+    const { before, after } = revision; const lines: string[] = [];
+    if (before.amountCents !== after.amountCents) lines.push(`${t.amount}: ${formatMoney(before.amountCents, language)} → ${formatMoney(after.amountCents, language)}`);
+    if (before.accountId !== after.accountId) lines.push(`${t.account}: ${before.accountName ?? walletLabel(before.accountId)} → ${after.accountName ?? walletLabel(after.accountId)}`);
+    if (before.description !== after.description) lines.push(`${t.description}: ${before.description || "—"} → ${after.description || "—"}`);
+    if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime) lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
+    return lines;
+  };
+  const historyCardMovement = historyItem?.kind === "cardmv" ? cardMovements.find((mv) => mv.id === historyItem.id) : undefined;
   const historyTx = historyItem?.kind === "tx"
     ? transactions.find((tx) => tx.id === historyItem.id)
     : undefined;
@@ -1373,6 +1530,14 @@ export default function Index() {
           <Text style={styles.balance}>
             {formatMoney(currentBalance, language)}
           </Text>
+          {cardsList.length > 0 && walletFilter === "all" ? (
+            <>
+              <Text style={styles.totalsLine}>{t.reservedCash}: {formatMoney(cash.reservedCents, language)}</Text>
+              <Text style={styles.totalsLine}>{t.freeCash}: {formatMoney(cash.freeCents, language)}</Text>
+              {cash.investedCents !== 0 ? <Text style={styles.totalsLine}>{t.investedLimit}: {formatMoney(cash.investedCents, language)}</Text> : null}
+              {cash.futureCommittedCents > 0 ? <Text style={styles.totalsLine}>{t.futureCommitted}: {formatMoney(cash.futureCommittedCents, language)}</Text> : null}
+            </>
+          ) : null}
           <Text style={styles.label}>{t.byAccount}</Text>
           <View style={styles.chips}>
             <FeedbackPressable
@@ -1382,7 +1547,7 @@ export default function Index() {
               accessibilityState={{ selected: walletFilter === "all" }}
             >
               <Text style={walletFilter === "all" ? styles.btnPrimaryText : styles.btnText}>
-                {t.allWallets} · {formatMoney(totalCashBalanceCents({ accounts: walletsList, transactions, transfers }), language)}
+                {t.allWallets} · {formatMoney(cash.totalCents, language)}
               </Text>
             </FeedbackPressable>
             {balances.map(({ wallet: item, balanceCents }) => (
@@ -1449,6 +1614,27 @@ export default function Index() {
             </Text>
           </View>
         </View>
+
+        {cardSummaries.length > 0 ? (
+          <View style={[styles.card, styles.homeCard]}>
+            <Text style={styles.cardTitle}>{t.creditCards}</Text>
+            {cardSummaries.map((cs) => (
+              <View key={cs.card.id} style={styles.categoryRow}>
+                <View style={styles.categoryHeader}>
+                  <Text style={styles.txDescription}>{cardLabel(cs.card)}{cs.card.archived ? ` (${t.archived})` : ""}</Text>
+                  <Text style={styles.txAmount}>{t.currentInvoice}: {formatMoney(cs.nextInvoiceCents, language)}</Text>
+                </View>
+                <Text style={styles.txMeta}>
+                  {t.totalLimit}: {formatMoney(cs.totalLimitCents, language)} · {t.availableLimit}: {formatMoney(cs.availableCents, language)}
+                  {cs.investedCents !== 0 ? ` · ${t.investedLimit}: ${formatMoney(cs.investedCents, language)}` : ""}
+                  {cs.reservedCents > 0 ? ` · ${t.reservedCash}: ${formatMoney(cs.reservedCents, language)}` : ""}
+                  {cs.futureCommittedCents > 0 ? ` · ${t.futureCommitted}: ${formatMoney(cs.futureCommittedCents, language)}` : ""}
+                  {cs.nextDueAt ? ` · ${t.dueDay} ${cs.nextDueAt.getDate()}/${cs.nextDueAt.getMonth() + 1}` : ""}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
 
         {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}
         <View style={[styles.card, styles.homeCard, styles.chartCard]}>
@@ -1723,7 +1909,7 @@ export default function Index() {
                   </FeedbackPressable>
                   {methodsList.map((item) => (
                     <FeedbackPressable key={item.id} style={[styles.chip, methodFilter === item.id && styles.btnPrimary]} onPress={() => setMethodFilter(methodFilter === item.id ? "all" : item.id)} accessibilityRole="button" accessibilityState={{ selected: methodFilter === item.id }}>
-                      <Text style={methodFilter === item.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(item)} → {walletLabel(item.accountId)}</Text>
+                      <Text style={methodFilter === item.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(item)} → {item.cardId ? cardLabel(item.cardId) : walletLabel(item.accountId)}</Text>
                     </FeedbackPressable>
                   ))}
                 </View>
@@ -1764,7 +1950,7 @@ export default function Index() {
                   {item.tx.description || categoryLabel(item.tx.category)}
                 </Text>
                 <Text style={styles.txMeta}>
-                  {categoryLabel(item.tx.category)}{item.tx.methodId ? ` · ${methodLabel(item.tx.methodId, item.tx.methodName)}` : ""} · {walletLabel(item.tx.accountId)} · {formatWhen(item.tx.createdAt, item.tx.hasTime)}{item.tx.revisions.length > 0 ? ` · ${t.edited}` : ""}
+                  {categoryLabel(item.tx.category)}{item.tx.methodId ? ` · ${methodLabel(item.tx.methodId, item.tx.methodName)}` : ""}{item.tx.cardId ? ` · ${cardLabel(item.tx.cardId, item.tx.cardName)}${(item.tx.installments ?? 1) > 1 ? ` · ${item.tx.installments}x` : ""}` : ""} · {walletLabel(item.tx.accountId)} · {formatWhen(item.tx.createdAt, item.tx.hasTime)}{item.tx.revisions.length > 0 ? ` · ${t.edited}` : ""}
                 </Text>
               </View>
               <View style={styles.txSide}>
@@ -1797,6 +1983,25 @@ export default function Index() {
                   <ActionIcon name="trash" color={colors.text} size={18} />
                 </FeedbackPressable>
               </View>
+              </View>
+            </View>
+          ) : item.kind === "cardmv" ? (
+            <View key={item.id} style={styles.txRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.txDescription}>
+                  {item.mv.description || (item.mv.kind === "payment" ? t.invoicePayment : item.mv.kind === "apply" ? t.applyLimit : t.redeemLimit)}
+                </Text>
+                <Text style={styles.txMeta}>
+                  {cardLabel(item.mv.cardId, item.mv.cardName)} · {walletLabel(item.mv.accountId)} · {formatWhen(item.mv.createdAt, item.mv.hasTime)}{item.mv.revisions.length > 0 ? ` · ${t.edited}` : ""}
+                </Text>
+              </View>
+              <View style={styles.txSide}>
+                <Text style={styles.txAmount}>{item.mv.kind === "redeem" ? "+" : "−"} {formatMoney(item.mv.amountCents, language)}</Text>
+                <View style={styles.txActions}>
+                  <FeedbackPressable onPress={() => openEditCardMovement(item.mv)} style={styles.iconBtnSmall} accessibilityLabel={t.edit}><ActionIcon name="edit" color={colors.text} size={18} /></FeedbackPressable>
+                  {item.mv.revisions.length > 0 ? <FeedbackPressable onPress={() => { setHistoryItem({ kind: "cardmv", id: item.mv.id }); setModal("history"); }} style={styles.iconBtnSmall} accessibilityLabel={t.history}><ActionIcon name="history" color={colors.text} size={18} /></FeedbackPressable> : null}
+                  <FeedbackPressable onPress={() => handleDeleteCardMovement(item.mv.id)} style={styles.iconBtnSmall} accessibilityLabel={t.delete}><ActionIcon name="trash" color={colors.text} size={18} /></FeedbackPressable>
+                </View>
               </View>
             </View>
           ) : (
@@ -1872,7 +2077,7 @@ export default function Index() {
             />
 
             <View style={styles.row}>
-              {((editingItem?.kind === "tx" ? ["in", "out"] : editingItem?.kind === "transfer" ? ["transfer"] : ["in", "out", "transfer"]) as CommitMode[]).map((option) => (
+              {((editingItem?.kind === "tx" ? ["in", "out"] : editingItem ? ["transfer"] : ["in", "out", "transfer"]) as CommitMode[]).map((option) => (
                 <FeedbackPressable
                   key={option}
                   style={[
@@ -1970,7 +2175,7 @@ export default function Index() {
                 <View style={styles.chips}>
                   {methodsList.filter((m) => (!m.archived && activeWallets.some((a) => a.id === m.accountId)) || m.id === selectedMethod).map((option) => (
                     <FeedbackPressable key={option.id} style={[styles.chip, selectedMethod === option.id && styles.btnPrimary]} onPress={() => setSelectedMethod(option.id)}>
-                      <Text style={selectedMethod === option.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(option)} → {walletLabel(option.accountId)}</Text>
+                      <Text style={selectedMethod === option.id ? styles.btnPrimaryText : styles.btnText}>{methodLabel(option)} → {option.cardId ? cardLabel(option.cardId) : walletLabel(option.accountId)}</Text>
                     </FeedbackPressable>
                   ))}
                   {editingItem?.kind === "tx" && selectedMethod !== null && !methodsList.some((m) => m.id === selectedMethod) ? (
@@ -2064,6 +2269,32 @@ export default function Index() {
                       </FeedbackPressable>
                     </View>
                   </View>
+                ) : null}
+                {type === "out" && methodsList.find((m) => m.id === selectedMethod)?.cardId ? (
+                  <>
+                    <Text style={styles.label}>{t.installments}</Text>
+                    <View style={styles.chips}>
+                      {[1,2,3,6,10,12].map((n) => (
+                        <FeedbackPressable key={n} style={[styles.chip, installmentsText === String(n) && styles.btnPrimary]} onPress={() => setInstallmentsText(String(n))} accessibilityRole="button" accessibilityState={{ selected: installmentsText === String(n) }}>
+                          <Text style={installmentsText === String(n) ? styles.btnPrimaryText : styles.btnText}>{n}x</Text>
+                        </FeedbackPressable>
+                      ))}
+                      <TextInput style={[styles.input, { width: 72, minWidth: 72 }]} value={installmentsText} onChangeText={(v) => setInstallmentsText(v.replace(/[^0-9]/g, "").slice(0,2))} keyboardType="number-pad" accessibilityLabel={t.installments} />
+                    </View>
+                    <Text style={styles.txMeta}>{(() => { const card = cardsList.find((c) => c.id === methodsList.find((m) => m.id === selectedMethod)?.cardId); return card ? `${cardLabel(card)} · ${card.reserveMode === "reserve" ? t.reserveOnPurchase : t.deductOnPayment}` : ""; })()}</Text>
+                  </>
+                ) : null}
+                {editingItem?.kind === "cardmv" ? (
+                  <>
+                    <Text style={styles.label}>{t.account}</Text>
+                    <View style={styles.chips}>
+                      {walletsList.map((option) => (
+                        <FeedbackPressable key={option.id} style={[styles.chip, selectedAccount === option.id && styles.btnPrimary]} onPress={() => setSelectedAccount(option.id)}>
+                          <Text style={selectedAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                        </FeedbackPressable>
+                      ))}
+                    </View>
+                  </>
                 ) : null}
                 <Text style={styles.label}>{t.category}</Text>
                 <View style={styles.chips}>
@@ -2160,6 +2391,16 @@ export default function Index() {
                     <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
                     {txRevisionLines(revision).map((line) => (
                       <Text key={line} style={styles.txMeta}>{line}</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {(historyCardMovement?.revisions ?? []).map((revision, index) => (
+                <View key={index} style={styles.categoryManageRow}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.txMeta}>{formatEditedAt(revision.editedAt)}</Text>
+                    {cardMovementRevisionLines(revision).map((line, i) => (
+                      <Text key={i} style={styles.bodyText}>{line}</Text>
                     ))}
                   </View>
                 </View>
@@ -2504,6 +2745,121 @@ export default function Index() {
                 <ActionIcon name="plus" color={colors.onPrimary} />
               </FeedbackPressable>
 
+              <Text style={styles.label}>{t.creditCards}</Text>
+              <Text style={styles.txMeta}>{t.creditCardsHint}</Text>
+              {cardSummaries.map((cs, index) => {
+                const item = cs.card;
+                const editing = editingCardId === item.id;
+                const count = transactions.filter((tx) => tx.cardId === item.id).length + cardMovements.filter((mv) => mv.cardId === item.id).length;
+                return (
+                  <View key={item.id} style={styles.categoryManageRow}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.txDescription}>{cardLabel(item)}{item.archived ? ` (${t.archived})` : ""}</Text>
+                      <Text style={styles.txMeta}>
+                        {t.currentInvoice}: {formatMoney(cs.nextInvoiceCents, language)} · {t.totalLimit}: {formatMoney(cs.totalLimitCents, language)} · {t.availableLimit}: {formatMoney(cs.availableCents, language)}
+                        {cs.investedCents !== 0 ? ` · ${t.investedLimit}: ${formatMoney(cs.investedCents, language)}` : ""}
+                        {cs.reservedCents > 0 ? ` · ${t.reservedCash}: ${formatMoney(cs.reservedCents, language)}` : ""}
+                        {cs.futureCommittedCents > 0 ? ` · ${t.futureCommitted}: ${formatMoney(cs.futureCommittedCents, language)}` : ""}
+                      </Text>
+                      <Text style={styles.txMeta}>{t.closingDay} {item.closingDay} · {t.dueDay} {item.dueDay} · {item.reserveMode === "reserve" ? t.reserveOnPurchase : t.deductOnPayment}</Text>
+                    </View>
+                    <FeedbackPressable style={styles.iconBtn} disabled={index === 0} onPress={() => applyData({ ...currentData(), creditCards: moveCreditCard(cardsRef.current, item.id, -1) })} accessibilityLabel={`${t.moveUp}: ${cardLabel(item)}`}><ActionIcon name="chevronUp" color={colors.text} /></FeedbackPressable>
+                    <FeedbackPressable style={styles.iconBtn} disabled={index === cardSummaries.length - 1} onPress={() => applyData({ ...currentData(), creditCards: moveCreditCard(cardsRef.current, item.id, 1) })} accessibilityLabel={`${t.moveDown}: ${cardLabel(item)}`}><ActionIcon name="chevronDown" color={colors.text} /></FeedbackPressable>
+                    <FeedbackPressable style={styles.iconBtn} onPress={() => {
+                      setEditingCardId(editing ? null : item.id);
+                      setEditingCardName(cardLabel(item));
+                      setEditingCardLimit((item.bankLimitCents / 100).toFixed(2).replace(".", ","));
+                      setEditingCardClosing(String(item.closingDay));
+                      setEditingCardDue(String(item.dueDay));
+                      setEditingCardMode(item.reserveMode);
+                      setEditingCardAccount(item.paymentAccountId);
+                      setCardActionAccount(item.paymentAccountId);
+                      setCardActionAmount(cs.nextInvoiceCents > 0 ? (cs.nextInvoiceCents / 100).toFixed(2).replace(".", ",") : "");
+                      setDeletingCardId(null); setWalletFormError("");
+                    }} accessibilityLabel={`${t.edit}: ${cardLabel(item)}`}><ActionIcon name="edit" color={colors.text} /></FeedbackPressable>
+                    {editing ? (
+                      <View style={styles.categoryEditBox}>
+                        <Text style={styles.label}>{t.cardName}</Text>
+                        <TextInput style={styles.input} value={editingCardName} onChangeText={setEditingCardName} placeholder={t.cardName} placeholderTextColor={colors.text} maxLength={40} />
+                        <Text style={styles.label}>{t.bankLimit}</Text>
+                        <TextInput style={styles.input} value={editingCardLimit} onChangeText={setEditingCardLimit} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
+                        <View style={styles.dateTimeRow}>
+                          <View style={styles.dateField}><Text style={styles.label}>{t.closingDay}</Text><TextInput style={styles.input} value={editingCardClosing} onChangeText={setEditingCardClosing} keyboardType="number-pad" /></View>
+                          <View style={styles.timeField}><Text style={styles.label}>{t.dueDay}</Text><TextInput style={styles.input} value={editingCardDue} onChangeText={setEditingCardDue} keyboardType="number-pad" /></View>
+                        </View>
+                        <View style={styles.chips}>
+                          {(["reserve", "pay"] as CardReserveMode[]).map((mode) => (
+                            <FeedbackPressable key={mode} style={[styles.chip, editingCardMode === mode && styles.btnPrimary]} onPress={() => setEditingCardMode(mode)}>
+                              <Text style={editingCardMode === mode ? styles.btnPrimaryText : styles.btnText}>{mode === "reserve" ? t.reserveOnPurchase : t.deductOnPayment}</Text>
+                            </FeedbackPressable>
+                          ))}
+                        </View>
+                        <Text style={styles.label}>{t.account}</Text>
+                        <View style={styles.chips}>
+                          {walletsList.map((account) => (
+                            <FeedbackPressable key={account.id} style={[styles.chip, editingCardAccount === account.id && styles.btnPrimary]} onPress={() => { setEditingCardAccount(account.id); setCardActionAccount(account.id); }}>
+                              <Text style={editingCardAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(account)}</Text>
+                            </FeedbackPressable>
+                          ))}
+                        </View>
+                        <View style={styles.row}>
+                          <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={() => handleSaveCard(item.id)}><Text style={styles.btnPrimaryText}>{t.saveCategory}</Text></FeedbackPressable>
+                          <FeedbackPressable style={[styles.btn, styles.iconBtn]} onPress={() => applyData({ ...currentData(), creditCards: updateCreditCard(cardsRef.current, item.id, { archived: !item.archived }) })} accessibilityRole="button" accessibilityLabel={`${item.archived ? t.unarchive : t.archive}: ${cardLabel(item)}`}><ActionIcon name={item.archived ? "unarchive" : "archive"} color={colors.text} /></FeedbackPressable>
+                        </View>
+                        <Text style={styles.label}>{t.amount}</Text>
+                        <TextInput style={styles.input} value={cardActionAmount} onChangeText={setCardActionAmount} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
+                        <View style={styles.chips}>
+                          {walletsList.map((account) => (
+                            <FeedbackPressable key={account.id} style={[styles.chip, cardActionAccount === account.id && styles.btnPrimary]} onPress={() => setCardActionAccount(account.id)}>
+                              <Text style={cardActionAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(account)}</Text>
+                            </FeedbackPressable>
+                          ))}
+                        </View>
+                        <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={() => handleCardAction(item, "payment")}><Text style={styles.btnText}>{t.payInvoice}</Text></FeedbackPressable>
+                        <View style={styles.row}>
+                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => handleCardAction(item, "apply")}><Text style={styles.btnText}>{t.applyLimit}</Text></FeedbackPressable>
+                          <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => handleCardAction(item, "redeem")}><Text style={styles.btnText}>{t.redeemLimit}</Text></FeedbackPressable>
+                        </View>
+                        <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={() => setDeletingCardId(item.id)} accessibilityRole="button" accessibilityLabel={`${t.deleteCreditCard}: ${cardLabel(item)}`}><ActionIcon name="trash" color={colors.text} /></FeedbackPressable>
+                        {deletingCardId === item.id ? (
+                          <View style={styles.categoryDeleteBox}>
+                            <Text style={styles.bodyText}>{t.deleteCreditCardBody.replace("{count}", String(count))}</Text>
+                            <View style={styles.row}>
+                              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleDeleteCard}><Text style={styles.btnPrimaryText}>{t.confirmDelete}</Text></FeedbackPressable>
+                              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setDeletingCardId(null)}><Text style={styles.btnText}>{t.cancel}</Text></FeedbackPressable>
+                            </View>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+              <Text style={styles.label}>{t.newCreditCard}</Text>
+              <TextInput style={styles.input} value={newCardName} onChangeText={setNewCardName} placeholder={t.cardName} placeholderTextColor={colors.text} maxLength={40} />
+              <Text style={styles.label}>{t.bankLimit}</Text>
+              <TextInput style={styles.input} value={newCardLimit} onChangeText={setNewCardLimit} placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
+              <View style={styles.dateTimeRow}>
+                <View style={styles.dateField}><Text style={styles.label}>{t.closingDay}</Text><TextInput style={styles.input} value={newCardClosing} onChangeText={setNewCardClosing} keyboardType="number-pad" /></View>
+                <View style={styles.timeField}><Text style={styles.label}>{t.dueDay}</Text><TextInput style={styles.input} value={newCardDue} onChangeText={setNewCardDue} keyboardType="number-pad" /></View>
+              </View>
+              <View style={styles.chips}>
+                {(["reserve", "pay"] as CardReserveMode[]).map((mode) => (
+                  <FeedbackPressable key={mode} style={[styles.chip, newCardMode === mode && styles.btnPrimary]} onPress={() => setNewCardMode(mode)}>
+                    <Text style={newCardMode === mode ? styles.btnPrimaryText : styles.btnText}>{mode === "reserve" ? t.reserveOnPurchase : t.deductOnPayment}</Text>
+                  </FeedbackPressable>
+                ))}
+              </View>
+              <Text style={styles.label}>{t.account}</Text>
+              <View style={styles.chips}>
+                {walletsList.map((account) => (
+                  <FeedbackPressable key={account.id} style={[styles.chip, newCardAccount === account.id && styles.btnPrimary]} onPress={() => setNewCardAccount(account.id)}>
+                    <Text style={newCardAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(account)}</Text>
+                  </FeedbackPressable>
+                ))}
+              </View>
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.iconBtnWide]} onPress={handleCreateCard} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newCreditCard}`}><ActionIcon name="plus" color={colors.onPrimary} /></FeedbackPressable>
+
               <Text style={styles.label}>{t.methods}</Text>
               <Text style={styles.txMeta}>{t.methodsHint}</Text>
               {methodsList.map((item, index) => {
@@ -2557,6 +2913,13 @@ export default function Index() {
                             <ActionIcon name={item.archived ? "unarchive" : "archive"} color={colors.text} />
                           </FeedbackPressable>
                         </View>
+                        {!item.cardId ? (
+                          <FeedbackPressable style={[styles.btn, styles.menuBtn]} onPress={() => handleConvertMethod(item)}>
+                            <Text style={styles.btnText}>{t.convertToCreditCard}</Text>
+                          </FeedbackPressable>
+                        ) : (
+                          <Text style={styles.txMeta}>{t.creditCards}: {cardLabel(item.cardId)}</Text>
+                        )}
                         <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={() => setDeletingMethodId(item.id)} accessibilityRole="button" accessibilityLabel={`${t.deleteMethod}: ${methodLabel(item)}`}>
                           <ActionIcon name="trash" color={colors.text} />
                         </FeedbackPressable>
