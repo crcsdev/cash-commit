@@ -184,7 +184,7 @@ type ActionIconName =
   | "menu" | "edit" | "trash" | "history" | "plus" | "close"
   | "chevronLeft" | "chevronRight" | "chevronUp" | "chevronDown"
   | "archive" | "unarchive" | "sync" | "signOut" | "download"
-  | "settings" | "check" | "statement";
+  | "settings" | "check" | "statement" | "filter";
 
 function ActionIcon({
   name,
@@ -303,6 +303,12 @@ function ActionIcon({
       {bar({ left: 3, top: 17, width: 3, height: 3 })}
       {bar({ left: 9, top: 18, width: 12, height: 2 })}
     </>),
+    filter: (<>
+      {bar({ left: 3, top: 4, width: 18, height: 2 })}
+      {bar({ left: 5, top: 9, width: 14, height: 2 })}
+      {bar({ left: 8, top: 14, width: 8, height: 2 })}
+      {bar({ left: 11, top: 14, width: 2, height: 7 })}
+    </>),
     download: (<>
       {bar({ left: 11, top: 3, width: 2, height: 12 })}
       {bar({ left: 6, top: 12, width: 8, height: 2, transform: [{ rotate: "45deg" }] })}
@@ -362,11 +368,12 @@ export default function Index() {
   const [categoryFilter, setCategoryFilter] = useState<string | "all">("all");
   // Extrato em tela propria: a inicial fica fixa e limpa.
   const [screen, setScreen] = useState<"home" | "statement">("home");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const { height: windowHeight } = useWindowDimensions();
   // Grafico encolhe em tela baixa para a inicial caber sem rolar;
   // o essencial (total, contas, botoes) nunca sai da tela.
-  const chartHeight = Math.max(36, Math.min(96, Math.round((windowHeight - 560) * 0.35)));
-  const compactHome = windowHeight < 760;
+  const chartHeight = Math.max(34, Math.min(52, Math.round((windowHeight - 620) * 0.3)));
+  const compactHome = windowHeight < 900;
   const [loaded, setLoaded] = useState(false);
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
@@ -1365,12 +1372,7 @@ export default function Index() {
             {formatMoney(currentBalance, language)}
           </Text>
           <Text style={styles.label}>{t.byAccount}</Text>
-          <ScrollView
-            style={compactHome ? styles.homeChipsScrollCompact : styles.homeChipsScroll}
-            contentContainerStyle={styles.chips}
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-          >
+          <View style={styles.chips}>
             <FeedbackPressable
               style={[styles.chip, walletFilter === "all" && styles.btnPrimary]}
               onPress={() => setWalletFilter("all")}
@@ -1390,7 +1392,7 @@ export default function Index() {
                 </Text>
               </FeedbackPressable>
             ))}
-          </ScrollView>
+          </View>
           <View style={styles.monthNav}>
             <FeedbackPressable
               style={styles.iconBtn}
@@ -1444,7 +1446,10 @@ export default function Index() {
 
         {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}
         <View style={[styles.card, styles.homeCard, styles.chartCard, conflict && compactHome && styles.chartHidden]}>
-          <Text style={styles.cardTitle}>{t.chartTitle}</Text>
+          <View style={styles.chartHeader}>
+            <Text style={[styles.cardTitle, styles.chartTitle]}>{t.chartTitle}</Text>
+            <Text style={styles.chartLegend}>■ {t.monthIn} · □ {t.monthOut}</Text>
+          </View>
           <View style={styles.chart}>
             {series.map((point) => (
               <View
@@ -1459,7 +1464,7 @@ export default function Index() {
                       {
                         height: Math.max(
                           point.inCents > 0 ? 3 : 0,
-                          Math.round((point.inCents / chartMax) * chartHeight),
+                          Math.round((point.inCents / chartMax) * chartHeight * 0.82),
                         ),
                       },
                     ]}
@@ -1470,7 +1475,7 @@ export default function Index() {
                       {
                         height: Math.max(
                           point.outCents > 0 ? 3 : 0,
-                          Math.round((point.outCents / chartMax) * chartHeight),
+                          Math.round((point.outCents / chartMax) * chartHeight * 0.82),
                         ),
                       },
                     ]}
@@ -1482,9 +1487,6 @@ export default function Index() {
               </View>
             ))}
           </View>
-          <Text style={styles.syncLine}>
-            ■ {t.monthIn} · □ {t.monthOut}
-          </Text>
         </View>
 
         <View style={[styles.card, styles.homeCard, styles.categoryCard]}>
@@ -1493,9 +1495,10 @@ export default function Index() {
             </Text>
             <ScrollView
               style={styles.categoryScroll}
-              contentContainerStyle={styles.sheetContent}
+              contentContainerStyle={styles.categoryScrollContent}
               nestedScrollEnabled
               keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
             >
             {categories.length === 0 ? (
               <Text style={styles.bodyText}>{t.emptyMonth}</Text>
@@ -1507,6 +1510,9 @@ export default function Index() {
                   </Text>
                   <Text style={styles.txAmount}>
                     {formatMoney(row.balanceCents, language)}
+                    {row.outCents > 0
+                      ? ` · ${categoryShares.get(row.category) ?? 0}%`
+                      : ""}
                   </Text>
                 </View>
                 <View style={styles.categoryBarTrack}>
@@ -1524,9 +1530,6 @@ export default function Index() {
                 <Text style={styles.txMeta}>
                   + {formatMoney(row.inCents, language)} · −{" "}
                   {formatMoney(row.outCents, language)}
-                  {row.outCents > 0
-                    ? ` · ${categoryShares.get(row.category) ?? 0}%`
-                    : ""}
                 </Text>
               </View>
             ))}
@@ -1612,8 +1615,8 @@ export default function Index() {
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
           >
-          <View style={[styles.card, styles.homeCard]}>
-          <View style={styles.monthNav}>
+          <View style={[styles.card, styles.homeCard, styles.filterCard]}>
+          <View style={[styles.monthNav, styles.statementMonthNav]}>
             <FeedbackPressable
               style={styles.iconBtn}
               onPress={() => setMonthOffset((offset) => offset - 1)}
@@ -1641,6 +1644,46 @@ export default function Index() {
               />
             </FeedbackPressable>
           </View>
+          <View style={styles.filterBar}>
+            <FeedbackPressable
+              style={[styles.chip, styles.filterToggle, filtersOpen && styles.btnPrimary]}
+              onPress={() => setFiltersOpen((open) => !open)}
+              accessibilityRole="button"
+              accessibilityLabel={t.filters}
+              accessibilityState={{ expanded: filtersOpen }}
+            >
+              <ActionIcon name="filter" color={filtersOpen ? colors.onPrimary : colors.text} size={18} />
+              <Text style={filtersOpen ? styles.btnPrimaryText : styles.btnText}>
+                {t.filters}
+                {[walletFilter, methodFilter, categoryFilter].filter((f) => f !== "all").length > 0
+                  ? ` · ${[walletFilter, methodFilter, categoryFilter].filter((f) => f !== "all").length}`
+                  : ""}
+              </Text>
+              <ActionIcon name={filtersOpen ? "chevronUp" : "chevronDown"} color={filtersOpen ? colors.onPrimary : colors.text} size={16} />
+            </FeedbackPressable>
+            {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" ? (
+              <FeedbackPressable
+                style={styles.chip}
+                onPress={() => { setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); }}
+                accessibilityRole="button"
+                accessibilityLabel={t.clearFilters}
+              >
+                <ActionIcon name="close" color={colors.text} size={14} />
+                <Text style={styles.btnText}>{t.clearFilters}</Text>
+              </FeedbackPressable>
+            ) : null}
+          </View>
+          {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" ? (
+            <Text style={styles.activeFilters}>
+              {[
+                walletFilter !== "all" ? walletLabel(walletFilter) : null,
+                methodFilter !== "all" ? methodLabel(methodFilter) : null,
+                categoryFilter !== "all" ? categoryLabel(categoryFilter) : null,
+              ].filter(Boolean).join(" · ")}
+            </Text>
+          ) : null}
+          {filtersOpen ? (
+          <>
             <Text style={styles.label}>{t.byAccount}</Text>
             <View style={styles.chips}>
               <FeedbackPressable
@@ -1691,6 +1734,8 @@ export default function Index() {
                 </FeedbackPressable>
               ))}
             </View>
+          </>
+          ) : null}
           </View>
 
         {/* ── Movimentacoes do mes selecionado ── */}
@@ -1710,6 +1755,7 @@ export default function Index() {
                   {categoryLabel(item.tx.category)}{item.tx.methodId ? ` · ${methodLabel(item.tx.methodId, item.tx.methodName)}` : ""} · {walletLabel(item.tx.accountId)} · {formatWhen(item.tx.createdAt, item.tx.hasTime)}{item.tx.revisions.length > 0 ? ` · ${t.edited}` : ""}
                 </Text>
               </View>
+              <View style={styles.txSide}>
               <Text style={styles.txAmount}>
                 {item.tx.type === "in" ? "+" : "−"}{" "}
                 {formatMoney(item.tx.amountCents, language)}
@@ -1720,7 +1766,7 @@ export default function Index() {
                   style={styles.iconBtnSmall}
                   accessibilityLabel={t.edit}
                 >
-                  <ActionIcon name="edit" color={colors.text} size={20} />
+                  <ActionIcon name="edit" color={colors.text} size={18} />
                 </FeedbackPressable>
                 {item.tx.revisions.length > 0 ? (
                   <FeedbackPressable
@@ -1728,7 +1774,7 @@ export default function Index() {
                     style={styles.iconBtnSmall}
                     accessibilityLabel={t.history}
                   >
-                    <ActionIcon name="history" color={colors.text} size={20} />
+                    <ActionIcon name="history" color={colors.text} size={18} />
                   </FeedbackPressable>
                 ) : null}
                 <FeedbackPressable
@@ -1736,8 +1782,9 @@ export default function Index() {
                   style={styles.iconBtnSmall}
                   accessibilityLabel={t.delete}
                 >
-                  <ActionIcon name="trash" color={colors.text} size={20} />
+                  <ActionIcon name="trash" color={colors.text} size={18} />
                 </FeedbackPressable>
+              </View>
               </View>
             </View>
           ) : (
@@ -1750,6 +1797,7 @@ export default function Index() {
                   {t.transfer}: {walletLabel(item.tr.fromAccountId)} → {walletLabel(item.tr.toAccountId)} · {formatWhen(item.tr.createdAt, item.tr.hasTime)}{item.tr.revisions.length > 0 ? ` · ${t.edited}` : ""}
                 </Text>
               </View>
+              <View style={styles.txSide}>
               <Text style={styles.txAmount}>
                 {formatMoney(item.tr.amountCents, language)}
               </Text>
@@ -1759,7 +1807,7 @@ export default function Index() {
                   style={styles.iconBtnSmall}
                   accessibilityLabel={t.edit}
                 >
-                  <ActionIcon name="edit" color={colors.text} size={20} />
+                  <ActionIcon name="edit" color={colors.text} size={18} />
                 </FeedbackPressable>
                 {item.tr.revisions.length > 0 ? (
                   <FeedbackPressable
@@ -1767,7 +1815,7 @@ export default function Index() {
                     style={styles.iconBtnSmall}
                     accessibilityLabel={t.history}
                   >
-                    <ActionIcon name="history" color={colors.text} size={20} />
+                    <ActionIcon name="history" color={colors.text} size={18} />
                   </FeedbackPressable>
                 ) : null}
                 <FeedbackPressable
@@ -1775,8 +1823,9 @@ export default function Index() {
                   style={styles.iconBtnSmall}
                   accessibilityLabel={t.delete}
                 >
-                  <ActionIcon name="trash" color={colors.text} size={20} />
+                  <ActionIcon name="trash" color={colors.text} size={18} />
                 </FeedbackPressable>
+              </View>
               </View>
             </View>
           ))
@@ -3022,17 +3071,16 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       padding: 14,
       paddingBottom: 12,
     },
-    homeCompact: { padding: 10, paddingBottom: 10 },
-    homeCard: { padding: 14, marginBottom: 10, maxWidth: "100%", minWidth: 0 },
-    chartCard: { flexShrink: 1, overflow: "hidden" },
+    homeCompact: { padding: 12, paddingBottom: 10 },
+    homeCard: { padding: 14, marginBottom: 10, maxWidth: "100%", minWidth: 0, flexShrink: 0 },
+    chartCard: { flexShrink: 0, overflow: "hidden" },
     // Tela baixa + conflito: grafico cede lugar, botoes ficam.
     chartHidden: { display: "none" },
-    categoryCard: { flex: 1, minHeight: 0, marginBottom: 10 },
+    categoryCard: { flex: 1, minHeight: 128, marginBottom: 10 },
     categoryScroll: { flex: 1, minHeight: 0 },
+    categoryScrollContent: { paddingBottom: 2, maxWidth: "100%", minWidth: 0 },
     homeSpacer: { flex: 1, minHeight: 0 },
-    homeChipsScroll: { maxHeight: 92, flexShrink: 1 },
-    homeChipsScrollCompact: { maxHeight: 46, flexShrink: 1 },
-    balanceCompact: { fontSize: 28 },
+    balanceCompact: { fontSize: 30 },
     homeActions: {
       flexDirection: "row",
       gap: 10,
@@ -3041,11 +3089,11 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       maxWidth: "100%",
       minWidth: 0,
     },
-    homeActionCompact: { height: 58 },
+    homeActionCompact: { height: 56 },
     statementBtn: {
       flex: 1,
       minWidth: 0,
-      height: 72,
+      height: 56,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.surface,
@@ -3082,6 +3130,26 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
       textTransform: "capitalize",
     },
+    filterCard: { paddingVertical: 10 },
+    statementMonthNav: { marginTop: 0 },
+    filterBar: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: 8,
+      marginTop: 10,
+      maxWidth: "100%",
+      minWidth: 0,
+    },
+    filterToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+    activeFilters: {
+      ...font,
+      fontSize: 12,
+      color: C.text,
+      marginTop: 8,
+      flexShrink: 1,
+      minWidth: 0,
+    },
     headerWrap: {
       backgroundColor: C.background,
       borderBottomWidth: 1,
@@ -3096,11 +3164,11 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
       maxWidth: 640,
       alignSelf: "center",
-      paddingVertical: 12,
+      paddingVertical: 8,
       gap: 12,
     },
-    h1: { ...font, fontSize: 26, color: C.text, flexShrink: 1, minWidth: 0 },
-    subtitle: { ...font, fontSize: 13, color: C.text, marginTop: 4 },
+    h1: { ...font, fontSize: 23, color: C.text, flexShrink: 1, minWidth: 0 },
+    subtitle: { ...font, fontSize: 12, color: C.text, marginTop: 2 },
     // Botao de icone: icone centrado horizontal e verticalmente,
     // area de toque confortavel (44x44).
     iconBtn: {
@@ -3114,8 +3182,8 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       justifyContent: "center",
     },
     iconBtnSmall: {
-      width: 38,
-      height: 38,
+      width: 36,
+      height: 36,
       flexShrink: 0,
       borderWidth: 1,
       borderColor: C.border,
@@ -3146,9 +3214,9 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       color: C.text,
       marginBottom: 10,
     },
-    balance: { ...font, fontSize: 34, color: C.text, flexShrink: 1, minWidth: 0 },
-    totalsLine: { ...font, fontSize: 14, color: C.text, marginTop: 8 },
-    syncLine: { ...font, fontSize: 12, color: C.text, marginTop: 10 },
+    balance: { ...font, fontSize: 30, color: C.text, flexShrink: 1, minWidth: 0 },
+    totalsLine: { ...font, fontSize: 13, color: C.text, marginTop: 6 },
+    syncLine: { ...font, fontSize: 12, color: C.text, marginTop: 6 },
     monthNav: {
       flexDirection: "row",
       alignItems: "center",
@@ -3167,6 +3235,16 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
       textAlign: "center",
     },
+    chartHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+      maxWidth: "100%",
+      minWidth: 0,
+    },
+    chartTitle: { marginBottom: 6 },
+    chartLegend: { ...font, fontSize: 11, color: C.text, marginBottom: 6, flexShrink: 1, minWidth: 0 },
     chart: {
       flexDirection: "row",
       alignItems: "flex-end",
@@ -3177,11 +3255,13 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     },
     chartColumn: { flex: 1, minWidth: 0, alignItems: "center", gap: 6 },
     chartBars: {
-      height: 96,
+      height: 64,
       flexDirection: "row",
       alignItems: "flex-end",
       gap: 3,
       maxWidth: "100%",
+      overflow: "hidden",
+      paddingTop: 8,
     },
     chartBarIn: { width: 11, flexShrink: 1, backgroundColor: C.primary },
     chartBarOut: {
@@ -3192,7 +3272,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       borderColor: C.border,
     },
     chartLabel: { ...font, fontSize: 11, color: C.text, flexShrink: 1, minWidth: 0, textAlign: "center" },
-    categoryRow: { marginBottom: 14 },
+    categoryRow: { marginBottom: 10 },
     categoryHeader: {
       flexDirection: "row",
       justifyContent: "space-between",
@@ -3202,7 +3282,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
     },
     categoryBarTrack: {
-      height: 10,
+      height: 7,
       borderWidth: 1,
       borderColor: C.border,
       marginTop: 6,
@@ -3216,7 +3296,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       backgroundColor: C.primary,
       borderWidth: 1,
       borderColor: C.border,
-      height: 72,
+      height: 56,
       alignItems: "center",
       justifyContent: "center",
     },
@@ -3232,11 +3312,12 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     txRow: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 8,
+      gap: 10,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.surface,
-      padding: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
       marginBottom: 8,
       width: "100%",
       maxWidth: "100%",
@@ -3245,7 +3326,8 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
     txDescription: { ...font, fontSize: 15, color: C.text, flexShrink: 1, minWidth: 0 },
     txMeta: { ...font, fontSize: 12, color: C.text, marginTop: 3, flexShrink: 1, minWidth: 0 },
     txAmount: { ...font, fontSize: 15, color: C.text, flexShrink: 1, minWidth: 0, textAlign: "right" },
-    txActions: { gap: 6, flexShrink: 0, alignItems: "center" },
+    txSide: { flexShrink: 0, alignItems: "flex-end", gap: 6, minWidth: 0 },
+    txActions: { flexDirection: "row", gap: 6, flexShrink: 0, alignItems: "center", justifyContent: "center" },
     backdrop: {
       flex: 1,
       width: "100%",
@@ -3357,6 +3439,8 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
     },
     chip: {
+      flexDirection: "row",
+      gap: 6,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.background,

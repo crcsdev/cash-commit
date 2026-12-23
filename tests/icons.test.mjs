@@ -45,7 +45,7 @@ test("icone centrado nos dois eixos, toque confortavel", () => {
     assert.match(body, /justifyContent: "center"/, style);
   }
   assert.match(index, /iconBtn: \{\s+width: 44,\s+height: 44,/);
-  assert.match(index, /iconBtnSmall: \{\s+width: 38,\s+height: 38,/);
+  assert.match(index, /iconBtnSmall: \{\s+width: 36,\s+height: 36,/);
   // Caixa fixa do desenho e centro interno do icone.
   assert.match(index, /width: 24,\s+height: 24,/);
   assert.match(index, /pointerEvents="none"/);

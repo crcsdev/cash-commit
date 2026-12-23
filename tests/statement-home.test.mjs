@@ -25,13 +25,14 @@ test("inicial sem extrato e sem rolagem da pagina", () => {
   assert.ok(homeStart > 0 && statementStart > homeStart);
   // Nada de lista de movimentacoes nem titulo do extrato na inicial.
   assert.doesNotMatch(home, /statementItems|monthTransactions|txRow/);
-  // Inicial e coluna fixa; rolagem so dentro de blocos (contas e
-  // resumo por categoria), nunca a pagina inteira.
+  // Inicial e coluna fixa; rolagem so dentro do resumo por
+  // categoria, nunca a pagina inteira. Chips de conta quebram
+  // de linha sem corte (captura do Caio: bank escondido).
   assert.match(home, /styles\.home/);
   assert.match(styleBody("home"), /flex: 1/);
   assert.match(styleBody("home"), /minHeight: 0/);
   assert.match(home, /styles\.categoryScroll/);
-  assert.match(home, /homeChipsScroll/);
+  assert.doesNotMatch(index, /homeChipsScroll/);
   // O que ja existia continua: caixa total, saldos por conta,
   // grafico, resumo por categoria e botao adicionar.
   for (const kept of [
@@ -41,13 +42,13 @@ test("inicial sem extrato e sem rolagem da pagina", () => {
     assert.ok(home.includes(kept), `sumiu da inicial: ${kept}`);
   }
   // Grafico encolhe em tela baixa; area segura inferior respeitada.
-  assert.match(index, /chartHeight = Math\.max\(36/);
-  assert.match(index, /compactHome = windowHeight < 760/);
+  assert.match(index, /chartHeight = Math\.max\(34/);
+  assert.match(index, /compactHome = windowHeight < 900/);
   assert.match(index, /edges=\{\["top", "left", "right", "bottom"\]\}/);
   // Botoes de acao nao encolhem para fora da tela.
   assert.match(styleBody("homeActions"), /flexShrink: 0/);
   assert.match(styleBody("categoryCard"), /flex: 1/);
-  assert.match(styleBody("categoryCard"), /minHeight: 0/);
+  assert.match(styleBody("categoryCard"), /minHeight: 128/);
 });
 
 test("extrato acessivel e completo, com filtros", () => {
