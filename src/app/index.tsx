@@ -43,7 +43,9 @@ import { HTML_LANG } from "../lib/seo-head";
 import { loadCashData, saveCashData } from "../lib/storage";
 import {
   accountBalances,
+  buildPeriodExportCsv,
   categoryNameTaken,
+  categorySpendShares,
   categoryTotals,
   DEFAULT_CATEGORIES,
   DEFAULT_CATEGORY_ID,
@@ -99,7 +101,7 @@ import {
   type WalletId,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | null;
+type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | "export" | null;
 type EditingItem = { kind: "tx" | "transfer"; id: string } | null;
 
 // Data/hora locais em texto AAAA-MM-DD e HH:MM (fuso do aparelho).
@@ -434,6 +436,11 @@ export default function Index() {
   const [editingMethodId, setEditingMethodId] = useState<string | null>(null);
   const [editingMethodName, setEditingMethodName] = useState("");
   const [editingMethodAccount, setEditingMethodAccount] = useState<string>(DEFAULT_WALLET_ID);
+  // Exportar caixa de um periodo: mes selecionado ou intervalo.
+  const [exportPreset, setExportPreset] = useState<"month" | "custom">("month");
+  const [exportStart, setExportStart] = useState("");
+  const [exportEnd, setExportEnd] = useState("");
+  const [exportError, setExportError] = useState("");
   const [resetText, setResetText] = useState("");
   const [resetAck, setResetAck] = useState(false);
   const [resetDone, setResetDone] = useState(false);
@@ -543,6 +550,12 @@ export default function Index() {
   const categories = useMemo(
     () => categoryTotals(filteredTransactions, selectedMonth),
     [filteredTransactions, selectedMonth],
+  );
+  // Porcentagem de cada categoria no total gasto do mes exibido
+  // (respeita filtro de conta/forma; transferencia nao entra).
+  const categoryShares = useMemo(
+    () => categorySpendShares(categories),
+    [categories],
   );
   const series = useMemo(
     () => monthlySeries(filteredTransactions, selectedMonth, 6),
@@ -866,23 +879,61 @@ export default function Index() {
     if (methodFilter === deletingMethodId) setMethodFilter("all");
     setDeletingMethodId(null); setEditingMethodId(null); setWalletFormError("");
   };
-  const handleExportBackup = async () => {
-    const json = JSON.stringify(currentData(), null, 2);
+  // Baixar no web, compartilhar no nativo. O arquivo e gerado no
+  // aparelho; nada e enviado para fora alem dele.
+  const shareTextFile = async (name: string, content: string, mimeType: string) => {
     if (Platform.OS === "web" && typeof document !== "undefined") {
-      const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      const url = URL.createObjectURL(new Blob([content], { type: mimeType }));
       const a = document.createElement("a");
-      a.href = url; a.download = "cash-commit-backup.json"; a.click();
+      a.href = url; a.download = name; a.click();
       URL.revokeObjectURL(url);
       return;
     }
     try {
       const FileSystem = await import("expo-file-system");
       const Sharing = await import("expo-sharing");
-      const file = new FileSystem.File(FileSystem.Paths.cache, "cash-commit-backup.json");
+      const file = new FileSystem.File(FileSystem.Paths.cache, name);
       file.create({ overwrite: true });
-      file.write(json);
-      await Sharing.shareAsync(file.uri, { mimeType: "application/json" });
+      file.write(content);
+      await Sharing.shareAsync(file.uri, { mimeType });
     } catch { /* sem compartilhamento neste aparelho */ }
+  };
+  const handleExportBackup = () =>
+    shareTextFile("cash-commit-backup.json", JSON.stringify(currentData(), null, 2), "application/json");
+  const openExport = () => {
+    const first = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), 1);
+    const last = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 0);
+    setExportPreset("month");
+    setExportStart(localDateText(first));
+    setExportEnd(localDateText(last));
+    setExportError("");
+    setModal("export");
+  };
+  const handleExportPeriod = async () => {
+    const startParsed = parseDateTimeText(exportStart, "");
+    const endParsed = parseDateTimeText(exportEnd, "");
+    if (!startParsed || !endParsed) return setExportError(t.invalidPeriod);
+    const start = new Date(startParsed.iso);
+    start.setHours(0, 0, 0, 0);
+    const endExclusive = new Date(endParsed.iso);
+    endExclusive.setHours(0, 0, 0, 0);
+    endExclusive.setDate(endExclusive.getDate() + 1);
+    if (endExclusive <= start) return setExportError(t.invalidPeriod);
+    setExportError("");
+    const csv = buildPeriodExportCsv(currentData(), start, endExclusive, {
+      period: t.exportCash, monthIn: t.monthIn, monthOut: t.monthOut,
+      balance: t.monthBalance, totalCash: t.totalCash, accounts: t.accounts,
+      account: t.account, category: t.category, spent: t.spent,
+      percent: t.percent, date: t.date, time: t.time, type: t.typeIn + "/" + t.typeOut,
+      description: t.description, method: t.wallet, transfer: t.transfer,
+      from: t.fromWallet, to: t.toWallet, amount: t.amount, noTime: t.noTime,
+      categoryLabel: (id) => categoryLabel(id),
+      accountLabel: (id) => walletLabel(id),
+      methodLabel: (tx) => methodLabel(tx.methodId, tx.methodName),
+    });
+    await shareTextFile(
+      `cash-commit-${exportStart}_${exportEnd}.csv`, csv, "text/csv;charset=utf-8",
+    );
   };
   const handleReset = async () => {
     if (resetText.trim().toUpperCase() !== "RESET" || !resetAck) return;
@@ -1381,6 +1432,9 @@ export default function Index() {
                 <Text style={styles.txMeta}>
                   + {formatMoney(row.inCents, language)} · −{" "}
                   {formatMoney(row.outCents, language)}
+                  {row.outCents > 0
+                    ? ` · ${categoryShares.get(row.category) ?? 0}%`
+                    : ""}
                 </Text>
               </View>
             ))}
@@ -1698,8 +1752,8 @@ export default function Index() {
               placeholderTextColor={colors.text}
             />
 
-            <View style={styles.row}>
-              <View style={styles.flexBtn}>
+            <View style={styles.dateTimeRow}>
+              <View style={styles.dateField}>
                 <Text style={styles.label}>{t.date}</Text>
                 {Platform.OS === "web" ? React.createElement("input", {
                   type: "date",
@@ -1707,10 +1761,10 @@ export default function Index() {
                   dir: "ltr",
                   "aria-label": t.date,
                   onChange: (event: { target: { value: string } }) => setDateText(event.target.value),
-                  style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", fontFamily, fontSize: 16, padding: 10, color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+                  style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
                 }) : (
                   <TextInput
-                    style={styles.input}
+                    style={[styles.input, styles.dateTimeInput]}
                     value={dateText}
                     onChangeText={setDateText}
                     placeholder="AAAA-MM-DD"
@@ -1719,7 +1773,7 @@ export default function Index() {
                   />
                 )}
               </View>
-              <View style={styles.flexBtn}>
+              <View style={styles.timeField}>
                 <Text style={styles.label}>{t.time}</Text>
                 {Platform.OS === "web" ? React.createElement("input", {
                   type: "time",
@@ -1727,10 +1781,10 @@ export default function Index() {
                   dir: "ltr",
                   "aria-label": t.time,
                   onChange: (event: { target: { value: string } }) => setTimeText(event.target.value),
-                  style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", fontFamily, fontSize: 16, padding: 10, color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+                  style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
                 }) : (
                   <TextInput
-                    style={styles.input}
+                    style={[styles.input, styles.dateTimeInput]}
                     value={timeText}
                     onChangeText={setTimeText}
                     placeholder="HH:MM"
@@ -2442,6 +2496,16 @@ export default function Index() {
 
                 <FeedbackPressable
                   style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
+                  onPress={openExport}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.exportCash}
+                >
+                  <ActionIcon name="download" color={colors.text} />
+                  <Text style={styles.btnText}>{t.exportCash}</Text>
+                </FeedbackPressable>
+
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn, styles.menuBtnRow]}
                   onPress={() => setMenuView("settings")}
                   accessibilityRole="button"
                   accessibilityLabel={t.settings}
@@ -2612,6 +2676,86 @@ export default function Index() {
             </View>
           ) : null}
         </View>
+      </Modal>
+
+      {/* ── Modal: exportar caixa de um periodo (CSV) ── */}
+      <Modal
+        visible={modal === "export"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal("menu")}
+      >
+        <KeyboardAvoidingView
+          style={styles.backdrop}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <ScrollView style={styles.sheet} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+            <Text style={styles.sheetTitle}>{t.exportCash}</Text>
+            <View style={styles.chips}>
+              <FeedbackPressable
+                style={[styles.chip, exportPreset === "month" && styles.btnPrimary]}
+                onPress={() => {
+                  const first = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), 1);
+                  const last = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 0);
+                  setExportPreset("month");
+                  setExportStart(localDateText(first));
+                  setExportEnd(localDateText(last));
+                  setExportError("");
+                }}
+              >
+                <Text style={exportPreset === "month" ? styles.btnPrimaryText : styles.btnText}>
+                  {t.selectedMonth} · {monthName}
+                </Text>
+              </FeedbackPressable>
+              <FeedbackPressable
+                style={[styles.chip, exportPreset === "custom" && styles.btnPrimary]}
+                onPress={() => setExportPreset("custom")}
+              >
+                <Text style={exportPreset === "custom" ? styles.btnPrimaryText : styles.btnText}>
+                  {t.customPeriod}
+                </Text>
+              </FeedbackPressable>
+            </View>
+            {exportPreset === "custom" ? (
+              <>
+                <Text style={styles.label}>{t.periodStart}</Text>
+                {Platform.OS === "web" ? React.createElement("input", {
+                  type: "date", value: exportStart, dir: "ltr", "aria-label": t.periodStart,
+                  onChange: (event: { target: { value: string } }) => setExportStart(event.target.value),
+                  style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+                }) : (
+                  <TextInput style={[styles.input, styles.dateTimeInput]} value={exportStart} onChangeText={setExportStart} placeholder="AAAA-MM-DD" placeholderTextColor={colors.text} keyboardType="numbers-and-punctuation" />
+                )}
+                <Text style={styles.label}>{t.periodEnd}</Text>
+                {Platform.OS === "web" ? React.createElement("input", {
+                  type: "date", value: exportEnd, dir: "ltr", "aria-label": t.periodEnd,
+                  onChange: (event: { target: { value: string } }) => setExportEnd(event.target.value),
+                  style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+                }) : (
+                  <TextInput style={[styles.input, styles.dateTimeInput]} value={exportEnd} onChangeText={setExportEnd} placeholder="AAAA-MM-DD" placeholderTextColor={colors.text} keyboardType="numbers-and-punctuation" />
+                )}
+              </>
+            ) : null}
+            {exportError ? <Text style={styles.error}>{exportError}</Text> : null}
+            <FeedbackPressable
+              style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.menuBtnRow]}
+              onPress={handleExportPeriod}
+              accessibilityRole="button"
+              accessibilityLabel={t.exportCsv}
+            >
+              <ActionIcon name="download" color={colors.onPrimary} />
+              <Text style={styles.btnPrimaryText}>{t.exportCsv}</Text>
+            </FeedbackPressable>
+            <FeedbackPressable
+              style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
+              onPress={() => setModal("menu")}
+              accessibilityRole="button"
+              accessibilityLabel={t.close}
+            >
+              <ActionIcon name="close" color={colors.text} />
+            </FeedbackPressable>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ── Modal: resetar o Cash Commit ── */}
@@ -3157,6 +3301,21 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       flexShrink: 1, minWidth: 0, textAlign: "center",
     },
     flexBtn: { flex: 1, minWidth: 0, maxWidth: "100%", flexShrink: 1 },
+    // Data e hora lado a lado cabendo no popup do iPhone: data
+    // mais larga que a hora, os dois encolhem sem estourar a
+    // folha (o input nativo do Safari tem largura minima propria,
+    // por isso overflow hidden + appearance none no web).
+    dateTimeRow: {
+      flexDirection: "row",
+      gap: 8,
+      marginTop: 14,
+      width: "100%",
+      maxWidth: "100%",
+      minWidth: 0,
+    },
+    dateField: { flex: 1.35, minWidth: 0, maxWidth: "100%", flexShrink: 1, overflow: "hidden" },
+    timeField: { flex: 1, minWidth: 0, maxWidth: "100%", flexShrink: 1, overflow: "hidden" },
+    dateTimeInput: { textAlign: "center", paddingHorizontal: 4 },
     menuBtn: { marginTop: 8 },
     error: { ...font, color: C.danger, fontSize: 13, marginTop: 12 },
     sheetScroll: { flexShrink: 1, width: "100%", maxWidth: "100%", minWidth: 0 },

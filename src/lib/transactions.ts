@@ -685,6 +685,139 @@ export function categoryTotals(
   );
 }
 
+/**
+ * Porcentagem de cada categoria no total gasto (so saidas).
+ * Inteiros pelo maior resto: a soma fecha 100 sempre que houve
+ * gasto, sem categoria com gasto ficar sem porcentagem.
+ */
+export function categorySpendShares(
+  rows: readonly CategoryTotals[],
+): Map<CategoryId, number> {
+  const spent = rows.filter((row) => row.outCents > 0);
+  const total = spent.reduce((sum, row) => sum + row.outCents, 0);
+  const shares = new Map<CategoryId, number>();
+  if (total <= 0) return shares;
+  const parts = spent.map((row) => {
+    const exact = (row.outCents / total) * 100;
+    return { category: row.category, floor: Math.floor(exact), rest: exact - Math.floor(exact) };
+  });
+  let assigned = 0;
+  for (const part of parts) { shares.set(part.category, part.floor); assigned += part.floor; }
+  parts.sort((a, b) => b.rest - a.rest);
+  for (let i = 0; assigned < 100 && i < parts.length; i += 1, assigned += 1) {
+    shares.set(parts[i].category, (shares.get(parts[i].category) ?? 0) + 1);
+  }
+  return shares;
+}
+
+export type PeriodExportLabels = {
+  period: string; monthIn: string; monthOut: string; balance: string;
+  totalCash: string; accounts: string; account: string; category: string;
+  spent: string; percent: string; date: string; time: string; type: string;
+  description: string; method: string; transfer: string; from: string;
+  to: string; amount: string; noTime: string;
+  categoryLabel: (id: CategoryId) => string;
+  accountLabel: (id: AccountId) => string;
+  methodLabel: (tx: Transaction) => string;
+};
+
+const csvCell = (value: string | number) => {
+  const text = String(value);
+  return /[";\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+const csvMoney = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
+const csvRow = (cells: (string | number)[]) => cells.map(csvCell).join(";");
+
+/**
+ * CSV do caixa num periodo [start, endExclusive): resumo com
+ * entradas, saidas e saldo, saldo de cada conta no fim do
+ * periodo, porcentagem gasta por categoria e todos os
+ * lancamentos e transferencias do periodo. Separador ";" e
+ * decimal com virgula, pronto para planilha. Gerado no aparelho:
+ * nada sai daqui alem do arquivo que a pessoa baixar.
+ */
+export function buildPeriodExportCsv(
+  data: Pick<NormalizedCashData, "accounts" | "transactions" | "transfers">,
+  start: Date,
+  endExclusive: Date,
+  labels: PeriodExportLabels,
+): string {
+  const inPeriod = (iso: string) => {
+    const time = Date.parse(iso);
+    return time >= start.getTime() && time < endExclusive.getTime();
+  };
+  const txs = data.transactions.filter((tx) => inPeriod(tx.createdAt));
+  const transfers = data.transfers.filter((tr) => inPeriod(tr.createdAt));
+  const inCents = txs.filter((tx) => tx.type === "in").reduce((s, tx) => s + tx.amountCents, 0);
+  const outCents = txs.filter((tx) => tx.type === "out").reduce((s, tx) => s + tx.amountCents, 0);
+  const beforeEndTxs = data.transactions.filter((tx) => Date.parse(tx.createdAt) < endExclusive.getTime());
+  const beforeEndTransfers = data.transfers.filter((tr) => Date.parse(tr.createdAt) < endExclusive.getTime());
+  const endBalances = data.accounts.map((account) => ({
+    account,
+    balanceCents: accountBalanceCents(account, beforeEndTxs, beforeEndTransfers),
+  }));
+  const byCategory = new Map<CategoryId, CategoryTotals>();
+  for (const tx of txs) {
+    const row = byCategory.get(tx.category) ?? { category: tx.category, inCents: 0, outCents: 0, balanceCents: 0 };
+    if (tx.type === "in") row.inCents += tx.amountCents; else row.outCents += tx.amountCents;
+    row.balanceCents = row.inCents - row.outCents;
+    byCategory.set(tx.category, row);
+  }
+  const categoryRows = [...byCategory.values()].sort((a, b) => b.outCents - a.outCents);
+  const shares = categorySpendShares(categoryRows);
+  const local = (iso: string) => {
+    const d = new Date(iso);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return {
+      date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+      time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+    };
+  };
+  const lines: string[] = [
+    csvRow([labels.period, `${local(start.toISOString()).date} - ${local(new Date(endExclusive.getTime() - 1).toISOString()).date}`]),
+    csvRow([labels.monthIn, csvMoney(inCents)]),
+    csvRow([labels.monthOut, csvMoney(outCents)]),
+    csvRow([labels.balance, csvMoney(inCents - outCents)]),
+    csvRow([labels.totalCash, csvMoney(endBalances.reduce((s, r) => s + r.balanceCents, 0))]),
+    "",
+    csvRow([labels.accounts, labels.balance]),
+    ...endBalances.map((row) => csvRow([labels.accountLabel(row.account.id), csvMoney(row.balanceCents)])),
+    "",
+    csvRow([labels.category, labels.monthIn, labels.spent, labels.percent]),
+    ...categoryRows.map((row) => csvRow([
+      labels.categoryLabel(row.category), csvMoney(row.inCents), csvMoney(row.outCents),
+      row.outCents > 0 ? `${shares.get(row.category) ?? 0}%` : "",
+    ])),
+    "",
+    csvRow([labels.date, labels.time, labels.type, labels.description, labels.category, labels.method, labels.account, labels.amount]),
+  ];
+  const items = [
+    ...txs.map((tx) => ({ createdAt: tx.createdAt, id: tx.id, tx, tr: null as Transfer | null })),
+    ...transfers.map((tr) => ({ createdAt: tr.createdAt, id: tr.id, tx: null as Transaction | null, tr })),
+  ].sort((a, b) => a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt));
+  for (const item of items) {
+    const when = local(item.createdAt);
+    if (item.tx) {
+      const tx = item.tx;
+      lines.push(csvRow([
+        when.date, tx.hasTime ? when.time : labels.noTime,
+        tx.type === "in" ? labels.monthIn : labels.monthOut,
+        tx.description, labels.categoryLabel(tx.category),
+        labels.methodLabel(tx), labels.accountLabel(tx.accountId),
+        csvMoney(tx.type === "in" ? tx.amountCents : -tx.amountCents),
+      ]));
+    } else if (item.tr) {
+      const tr = item.tr;
+      lines.push(csvRow([
+        when.date, tr.hasTime ? when.time : labels.noTime, labels.transfer,
+        tr.description, "", `${labels.from} ${labels.accountLabel(tr.fromAccountId)}`,
+        `${labels.to} ${labels.accountLabel(tr.toAccountId)}`, csvMoney(tr.amountCents),
+      ]));
+    }
+  }
+  return "\uFEFF" + lines.join("\r\n") + "\r\n";
+}
+
 export type MonthPoint = MonthTotals & { year: number; month: number };
 
 /**

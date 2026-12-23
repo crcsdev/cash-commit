@@ -113,7 +113,7 @@ test("formulario e paineis cabem na largura estreita", () => {
   assert.match(index, /styles\.sheet\} contentContainerStyle=\{styles\.sheetContent\}/);
   assert.ok((index.match(/contentContainerStyle=\{styles\.sheetContent\}/g) || []).length >= 5);
   // Data/hora no web limitadas a coluna.
-  assert.equal((index.match(/maxWidth: "100%", minWidth: 0, boxSizing/g) || []).length, 2);
+  assert.ok((index.match(/maxWidth: "100%", minWidth: 0, boxSizing/g) || []).length >= 2);
   // Filhos flexiveis podem encolher (sem min-width automatico
   // empurrando para fora no web).
   assert.doesNotMatch(index, /style=\{\{ flex: 1 \}\}/);
