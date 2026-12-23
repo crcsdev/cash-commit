@@ -12,6 +12,7 @@
 // aviso de conflito aqui, nunca sobrescreve em silencio.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BackHandler,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -385,6 +386,96 @@ export default function Index() {
     if (Platform.OS === "web") setStoicOpen(true);
     else setTimeout(() => setStoicOpen(true), 350);
   };
+
+  // Navegacao inicial <-> extrato. A primeira tela ao abrir e
+  // sempre a inicial (caixa, saldos, grafico e porcentagens por
+  // categoria). Ao abrir o extrato, guardamos mes e filtros da
+  // inicial: filtros mexidos no extrato (conta/forma/categoria)
+  // nao podem esvaziar as porcentagens ao voltar. Voltar pelo
+  // botao, pelo historico do navegador/PWA ou pelo voltar do
+  // Android restaura exatamente esse estado.
+  const homeReturnRef = useRef<{
+    monthOffset: number;
+    walletFilter: string | "all";
+    methodFilter: string | "all";
+    categoryFilter: string | "all";
+  } | null>(null);
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const suppressPopRef = useRef(false);
+  const restoreHome = useCallback(() => {
+    const saved = homeReturnRef.current;
+    if (saved) {
+      setMonthOffset(saved.monthOffset);
+      setWalletFilter(saved.walletFilter);
+      setMethodFilter(saved.methodFilter);
+      setCategoryFilter(saved.categoryFilter);
+    }
+    homeReturnRef.current = null;
+    setScreen("home");
+  }, []);
+  const openStatement = useCallback(() => {
+    homeReturnRef.current = {
+      monthOffset,
+      walletFilter,
+      methodFilter,
+      categoryFilter,
+    };
+    setScreen("statement");
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.history.pushState(
+        { cashCommitScreen: "statement" },
+        "",
+        window.location.href,
+      );
+    }
+  }, [monthOffset, walletFilter, methodFilter, categoryFilter]);
+  const closeStatement = useCallback(() => {
+    restoreHome();
+    if (
+      Platform.OS === "web" &&
+      typeof window !== "undefined" &&
+      window.history.state?.cashCommitScreen === "statement"
+    ) {
+      // O voltar do botao tambem consome a entrada do historico,
+      // para o proximo voltar do navegador nao cair no extrato.
+      suppressPopRef.current = true;
+      window.history.back();
+    }
+  }, [restoreHome]);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const onPopState = (event: PopStateEvent) => {
+      if (suppressPopRef.current) {
+        suppressPopRef.current = false;
+        return;
+      }
+      if (screenRef.current === "statement") {
+        restoreHome();
+      } else if (event.state?.cashCommitScreen === "statement") {
+        homeReturnRef.current = {
+          monthOffset,
+          walletFilter,
+          methodFilter,
+          categoryFilter,
+        };
+        setScreen("statement");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [restoreHome, monthOffset, walletFilter, methodFilter, categoryFilter]);
+  useEffect(() => {
+    if (screen !== "statement" || modal) return;
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        closeStatement();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [screen, modal, closeStatement]);
 
   // Formulario do commit
   const [amount, setAmount] = useState("");
@@ -939,7 +1030,7 @@ export default function Index() {
     if (resetText.trim().toUpperCase() !== "RESET" || !resetAck) return;
     const clean = resetCashData();
     applyData(clean);
-    setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); setScreen("home");
+    setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); homeReturnRef.current = null; setScreen("home");
     setSelectedMethod("cash"); setSelectedAccount(DEFAULT_WALLET_ID);
     setFromWallet("bank"); setToWallet(DEFAULT_WALLET_ID);
     setMonthOffset(0); setResetText(""); setResetAck(false); setResetDone(true);
@@ -1396,8 +1487,7 @@ export default function Index() {
           </Text>
         </View>
 
-        {categories.length > 0 ? (
-          <View style={[styles.card, styles.homeCard, styles.categoryCard]}>
+        <View style={[styles.card, styles.homeCard, styles.categoryCard]}>
             <Text style={styles.cardTitle}>
               {t.byCategory} · {monthName}
             </Text>
@@ -1407,7 +1497,9 @@ export default function Index() {
               nestedScrollEnabled
               keyboardShouldPersistTaps="handled"
             >
-            {categories.map((row) => (
+            {categories.length === 0 ? (
+              <Text style={styles.bodyText}>{t.emptyMonth}</Text>
+            ) : categories.map((row) => (
               <View key={row.category} style={styles.categoryRow}>
                 <View style={styles.categoryHeader}>
                   <Text style={styles.txDescription}>
@@ -1439,10 +1531,7 @@ export default function Index() {
               </View>
             ))}
             </ScrollView>
-          </View>
-        ) : (
-          <View style={styles.homeSpacer} />
-        )}
+        </View>
 
         {/* ── Conflito de sync ── */}
         {conflict ? (
@@ -1470,7 +1559,7 @@ export default function Index() {
           <View style={styles.homeActions}>
             <FeedbackPressable
               style={[styles.statementBtn, compactHome && styles.homeActionCompact]}
-              onPress={() => setScreen("statement")}
+              onPress={openStatement}
               accessibilityRole="button"
               accessibilityLabel={t.statement}
             >
@@ -1499,7 +1588,7 @@ export default function Index() {
           <View style={styles.statementHeader}>
             <FeedbackPressable
               style={styles.iconBtn}
-              onPress={() => setScreen("home")}
+              onPress={closeStatement}
               accessibilityRole="button"
               accessibilityLabel={t.back}
             >

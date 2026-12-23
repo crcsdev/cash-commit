@@ -53,13 +53,13 @@ test("inicial sem extrato e sem rolagem da pagina", () => {
 test("extrato acessivel e completo, com filtros", () => {
   // Botao Extrato na inicial: icone de lista centrado nos dois
   // eixos, rotulo acessivel/dica no idioma da tela.
-  assert.match(home, /onPress=\{\(\) => setScreen\("statement"\)\}/);
+  assert.match(home, /onPress=\{openStatement\}/);
   assert.match(home, /accessibilityLabel=\{t\.statement\}/);
   assert.match(home, /<ActionIcon name="statement"/);
   assert.match(styleBody("statementBtn"), /alignItems: "center"/);
   assert.match(styleBody("statementBtn"), /justifyContent: "center"/);
   // Voltar para a inicial e adicionar direto do extrato.
-  assert.match(statement, /onPress=\{\(\) => setScreen\("home"\)\}/);
+  assert.match(statement, /onPress=\{closeStatement\}/);
   assert.match(statement, /accessibilityLabel=\{t\.back\}/);
   assert.match(statement, /openNewCommit/);
   // Filtros: mes, conta, forma e categoria.
@@ -120,4 +120,43 @@ test("formulario e paineis cabem na largura estreita", () => {
   // Icones nao encolhem nem cortam.
   assert.match(styleBody("iconBtn"), /flexShrink: 0/);
   assert.match(styleBody("iconBtnSmall"), /flexShrink: 0/);
+});
+
+test("voltar do extrato retorna a inicial com porcentagens", () => {
+  // Primeira tela ao abrir: inicial, nunca extrato/menu.
+  assert.match(index, /useState<"home" \| "statement">\("home"\)/);
+  // Porcentagens moram na inicial e o cartao de categorias nao
+  // some quando o mes/filtro nao tem gasto.
+  assert.ok(home.includes("categoryShares.get(row.category)"));
+  assert.ok(home.includes("t.byCategory"));
+  assert.doesNotMatch(home, /categories\.length > 0 \?/);
+  assert.ok(home.includes("t.emptyMonth"));
+  // Abrir o extrato guarda mes e filtros da inicial; voltar
+  // restaura todos, para filtro do extrato nao esvaziar a
+  // inicial (forma/categoria so existem no extrato).
+  assert.match(index, /homeReturnRef\.current = \{\s*monthOffset,\s*walletFilter,\s*methodFilter,\s*categoryFilter,\s*\}/);
+  for (const restore of [
+    "setMonthOffset(saved.monthOffset)",
+    "setWalletFilter(saved.walletFilter)",
+    "setMethodFilter(saved.methodFilter)",
+    "setCategoryFilter(saved.categoryFilter)",
+    'setScreen("home")',
+  ]) {
+    assert.ok(index.includes(restore), `voltar nao restaura: ${restore}`);
+  }
+  // Voltar do navegador/PWA e do Android tambem cai na inicial.
+  assert.match(index, /history\.pushState\(\s*\{ cashCommitScreen: "statement" \}/);
+  assert.match(index, /addEventListener\("popstate", onPopState\)/);
+  assert.match(index, /screenRef\.current === "statement"[\s\S]*?restoreHome\(\)/);
+  assert.match(index, /BackHandler\.addEventListener\(\s*"hardwareBackPress"/);
+  // Editar pelo extrato e salvar, ou fechar o formulario, nao
+  // troca de tela: continua no extrato. Menu/configuracoes
+  // voltar tambem nao perde a tela de origem.
+  const commitHandler = index.slice(
+    index.indexOf("const handleCommit"),
+    index.indexOf("const handleDelete ="));
+  assert.doesNotMatch(commitHandler, /setScreen/);
+  assert.match(commitHandler, /setModal\(null\)/);
+  assert.match(index, /onPress=\{\(\) => \{ closeQuickCreate\(\); setEditingItem\(null\); setModal\(null\); \}\}/);
+  assert.match(index, /onPress=\{\(\) => setMenuView\("main"\)\}/);
 });
