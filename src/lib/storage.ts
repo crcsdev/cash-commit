@@ -22,10 +22,14 @@ const CARDS_KEY = "@cash-commit/credit-cards:v1";
 const CARD_MOVEMENTS_KEY = "@cash-commit/card-movements:v1";
 const OBLIGATIONS_KEY = "@cash-commit/obligations:v1";
 const OBLIGATION_MOVEMENTS_KEY = "@cash-commit/obligation-movements:v1";
+const BOXES_KEY = "@cash-commit/boxes:v1";
+const ACTIVE_BOX_KEY = "@cash-commit/active-box:v1";
+const CROSS_MOVEMENTS_KEY = "@cash-commit/cross-movements:v1";
+const DELETED_BOXES_KEY = "@cash-commit/deleted-boxes:v1";
 
 export async function loadCashData(): Promise<Required<CashData>> {
   try {
-    const [rawTx, rawCat, rawWallets, rawTransfers, rawAccounts, rawMethods, rawReset, rawCards, rawCardMovements, rawObligations, rawObligationMovements] = await Promise.all([
+    const [rawTx, rawCat, rawWallets, rawTransfers, rawAccounts, rawMethods, rawReset, rawCards, rawCardMovements, rawObligations, rawObligationMovements, rawBoxes, rawActiveBox, rawCross, rawDeletedBoxes] = await Promise.all([
       AsyncStorage.getItem(TRANSACTIONS_KEY),
       AsyncStorage.getItem(CATEGORIES_KEY),
       AsyncStorage.getItem(WALLETS_KEY),
@@ -37,6 +41,10 @@ export async function loadCashData(): Promise<Required<CashData>> {
       AsyncStorage.getItem(CARD_MOVEMENTS_KEY),
       AsyncStorage.getItem(OBLIGATIONS_KEY),
       AsyncStorage.getItem(OBLIGATION_MOVEMENTS_KEY),
+      AsyncStorage.getItem(BOXES_KEY),
+      AsyncStorage.getItem(ACTIVE_BOX_KEY),
+      AsyncStorage.getItem(CROSS_MOVEMENTS_KEY),
+      AsyncStorage.getItem(DELETED_BOXES_KEY),
     ]);
     return sanitizeCashData({
       version: 1,
@@ -51,6 +59,10 @@ export async function loadCashData(): Promise<Required<CashData>> {
       cardMovements: rawCardMovements ? JSON.parse(rawCardMovements) : undefined,
       obligations: rawObligations ? JSON.parse(rawObligations) : undefined,
       obligationMovements: rawObligationMovements ? JSON.parse(rawObligationMovements) : undefined,
+      boxes: rawBoxes ? JSON.parse(rawBoxes) : undefined,
+      activeBoxId: rawActiveBox ? JSON.parse(rawActiveBox) : undefined,
+      crossMovements: rawCross ? JSON.parse(rawCross) : undefined,
+      deletedBoxes: rawDeletedBoxes ? JSON.parse(rawDeletedBoxes) : undefined,
     });
   } catch {
     return sanitizeCashData(null);
@@ -71,6 +83,10 @@ export async function saveCashData(data: Required<CashData>): Promise<void> {
     [CARD_MOVEMENTS_KEY, JSON.stringify(clean.cardMovements)],
     [OBLIGATIONS_KEY, JSON.stringify(clean.obligations)],
     [OBLIGATION_MOVEMENTS_KEY, JSON.stringify(clean.obligationMovements)],
+    [BOXES_KEY, JSON.stringify(clean.boxes)],
+    [ACTIVE_BOX_KEY, JSON.stringify(clean.activeBoxId)],
+    [CROSS_MOVEMENTS_KEY, JSON.stringify(clean.crossMovements)],
+    [DELETED_BOXES_KEY, JSON.stringify(clean.deletedBoxes)],
   ]).catch(() => {});
 }
 

@@ -178,10 +178,14 @@ export type CardMovementRevision = { editedAt: string; before: CardMovementSnaps
  *   valor a receber; receber de volta nao e receita, juros sao).
  */
 export type ObligationKind = "held" | "debt" | "receivable";
+/** Quem esta do outro lado: pessoa ou instituicao (banco, empresa...). */
+export type CounterpartyKind = "person" | "institution";
 export type Obligation = {
   id: string;
   kind: ObligationKind;
+  /** Nome da pessoa ou da instituicao. */
   person: string;
+  counterpartyKind: CounterpartyKind;
   /** Valor inicial (principal), em centavos. Mexe na conta na criacao. */
   principalCents: number;
   accountId: AccountId;
@@ -196,7 +200,7 @@ export type Obligation = {
   revisions: ObligationRevision[];
 };
 export type ObligationSnapshot = {
-  kind: ObligationKind; person: string; principalCents: number;
+  kind: ObligationKind; person: string; counterpartyKind: CounterpartyKind; principalCents: number;
   accountId: AccountId; accountName: string | null; description: string;
   dueDate: string | null; installments: number; createdAt: string; hasTime: boolean;
 };
@@ -274,6 +278,67 @@ export type TransferRevision = {
   after: TransferSnapshot;
 };
 
+/**
+ * Conteudo de um caixa (repositorio): contas, formas, categorias,
+ * cartao e pessoas proprios. O caixa ativo mora nos campos do topo
+ * do CashData; os outros caixas guardam o conteudo em `boxes`.
+ */
+export type BoxContent = {
+  transactions: Transaction[];
+  categories: Category[];
+  accounts: Account[];
+  methods: PaymentMethod[];
+  wallets: Wallet[];
+  transfers: Transfer[];
+  creditCards: CreditCard[];
+  cardMovements: CardMovement[];
+  obligations: Obligation[];
+  obligationMovements: ObligationMovement[];
+  resetAt: string | null;
+};
+export type CashBox = {
+  id: string;
+  /** null = caixa principal (nome traduzido na tela). */
+  name: string | null;
+  archived: boolean;
+  updatedAt: string;
+  /** Conteudo guardado; null no caixa ativo (esta no topo). */
+  data: BoxContent | null;
+};
+export const MAIN_BOX_ID = "box-main";
+/**
+ * Comunicacao entre caixas. transfer: saiu de um, entrou no outro,
+ * sem virar despesa nem receita. loan: um caixa empresta ao outro
+ * (nasce divida do que recebeu, a receber do que emprestou);
+ * loanReturn devolve, ligado ao emprestimo por `loanId`.
+ */
+export type CrossBoxKind = "transfer" | "loan" | "loanReturn";
+export type CrossBoxMovement = {
+  id: string;
+  kind: CrossBoxKind;
+  loanId: string | null;
+  fromBoxId: string;
+  fromBoxName: string | null;
+  fromAccountId: AccountId;
+  fromAccountName: string | null;
+  toBoxId: string;
+  toBoxName: string | null;
+  toAccountId: AccountId;
+  toAccountName: string | null;
+  amountCents: number;
+  description: string;
+  dueDate: string | null;
+  installments: number;
+  createdAt: string;
+  updatedAt: string;
+  hasTime: boolean;
+  revisions: CrossBoxRevision[];
+};
+export type CrossBoxSnapshot = Omit<CrossBoxMovement, "id" | "updatedAt" | "revisions">;
+export type CrossBoxRevision = { editedAt: string; before: CrossBoxSnapshot; after: CrossBoxSnapshot };
+/** Caixa apagado: lapide para o sync nao ressuscitar. */
+export type DeletedBox = { id: string; deletedAt: string };
+
 /** O que sobe para a conta STOIC como data.json (users/<id>/cash-commit/). */
 export type CashData = {
   version: 1;
@@ -291,6 +356,11 @@ export type CashData = {
   obligationMovements?: ObligationMovement[];
   /** Momento do último reset: versão resetada vence dados antigos. */
   resetAt?: string | null;
+  /** Todos os caixas; ausente em dados antigos = um caixa so. */
+  boxes?: CashBox[];
+  activeBoxId?: string;
+  crossMovements?: CrossBoxMovement[];
+  deletedBoxes?: DeletedBox[];
 };
 
 export type NormalizedCashData = Required<CashData>;
@@ -589,6 +659,10 @@ export function resetCashData(now: Date = new Date()): NormalizedCashData {
     obligations: [],
     obligationMovements: [],
     resetAt: now.toISOString(),
+    boxes: [{ id: MAIN_BOX_ID, name: null, archived: false, updatedAt: now.toISOString(), data: null }],
+    activeBoxId: MAIN_BOX_ID,
+    crossMovements: [],
+    deletedBoxes: [],
   };
 }
 export function makeTransfer(input: { amountCents: number; fromWallet?: WalletId; toWallet?: WalletId; fromAccountId?: AccountId; toAccountId?: AccountId; description?: string; now?: Date; hasTime?: boolean }): Transfer {
@@ -616,7 +690,7 @@ export function sanitizeTransfers(value: unknown, validAccountIds?: ReadonlySet<
   }
   return result.sort((a,b)=>a.createdAt===b.createdAt?b.id.localeCompare(a.id):b.createdAt.localeCompare(a.createdAt));
 }
-export function accountBalanceCents(account: Account, transactions: readonly Transaction[], transfers: readonly Transfer[] = [], cardMovements: readonly CardMovement[] = [], obligations: readonly Obligation[] = [], obligationMovements: readonly ObligationMovement[] = []): number {
+export function accountBalanceCents(account: Account, transactions: readonly Transaction[], transfers: readonly Transfer[] = [], cardMovements: readonly CardMovement[] = [], obligations: readonly Obligation[] = [], obligationMovements: readonly ObligationMovement[] = [], crossMovements: readonly CrossBoxMovement[] = [], boxId: string | null = null): number {
   let balance = account.openingBalanceCents;
   // Compra no cartão não sai da conta na compra: reserva no caixa
   // livre e só sai quando a fatura é paga (CardMovement payment).
@@ -630,13 +704,18 @@ export function accountBalanceCents(account: Account, transactions: readonly Tra
     const kind = kindOf.get(mv.obligationId);
     if (kind && mv.accountId === account.id) balance += obligationMovementEffectCents(kind, mv);
   }
+  // Entre caixas: saiu da conta de origem, entrou na de destino.
+  if (boxId) for (const mv of crossMovements) {
+    if (mv.fromBoxId === boxId && mv.fromAccountId === account.id) balance -= mv.amountCents;
+    if (mv.toBoxId === boxId && mv.toAccountId === account.id) balance += mv.amountCents;
+  }
   return balance;
 }
 export function walletBalanceCents(wallet: Wallet, transactions: readonly Transaction[], transfers: readonly Transfer[] = []): number {
   return accountBalanceCents(wallet, transactions, transfers);
 }
-export function accountBalances(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"cardMovements"|"obligations"|"obligationMovements">>): { account: Account; balanceCents: number }[] {
-  return data.accounts.map((account) => ({ account, balanceCents: accountBalanceCents(account, data.transactions, data.transfers, data.cardMovements ?? [], data.obligations ?? [], data.obligationMovements ?? []) }));
+export function accountBalances(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"cardMovements"|"obligations"|"obligationMovements"|"crossMovements"|"activeBoxId">>): { account: Account; balanceCents: number }[] {
+  return data.accounts.map((account) => ({ account, balanceCents: accountBalanceCents(account, data.transactions, data.transfers, data.cardMovements ?? [], data.obligations ?? [], data.obligationMovements ?? [], data.crossMovements ?? [], data.activeBoxId ?? null) }));
 }
 export function walletBalances(data: Pick<NormalizedCashData,"wallets"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"accounts">>): { wallet: Wallet; balanceCents: number }[] {
   return (data.accounts ?? data.wallets).map((wallet) => ({ wallet, balanceCents: accountBalanceCents(wallet, data.transactions, data.transfers) }));
@@ -790,7 +869,7 @@ export function totalBalanceCents(
 }
 
 /** Caixa total: saldos iniciais + entradas - saidas (transferencia nao muda). */
-export function totalCashBalanceCents(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements"|"obligations"|"obligationMovements">>): number {
+export function totalCashBalanceCents(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements"|"obligations"|"obligationMovements"|"crossMovements"|"activeBoxId">>): number {
   return cashSummary(data).totalCents;
 }
 
@@ -872,6 +951,8 @@ export type PeriodExportLabels = {
   cardLabel?: (id: string, snapshot?: string | null) => string;
   people?: string; heldMoney?: string; debts?: string; receivables?: string;
   toReplace?: string; person?: string; dueDate?: string; settled?: string;
+  institution?: string; boxes?: string; boxTransfer?: string; boxLoan?: string;
+  boxLoanReturn?: string; boxLabel?: (id: string, snapshot?: string | null) => string;
   obligationLabel?: (kind: ObligationKind, action: "create" | ObligationMovementKind) => string;
   categoryLabel: (id: CategoryId) => string;
   accountLabel: (id: AccountId) => string;
@@ -894,7 +975,7 @@ const csvRow = (cells: (string | number)[]) => cells.map(csvCell).join(";");
  * nada sai daqui alem do arquivo que a pessoa baixar.
  */
 export function buildPeriodExportCsv(
-  data: Pick<NormalizedCashData, "accounts" | "transactions" | "transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements"|"obligations"|"obligationMovements">>,
+  data: Pick<NormalizedCashData, "accounts" | "transactions" | "transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements"|"obligations"|"obligationMovements"|"crossMovements"|"activeBoxId"|"boxes">>,
   start: Date,
   endExclusive: Date,
   labels: PeriodExportLabels,
@@ -915,11 +996,13 @@ export function buildPeriodExportCsv(
   const allObligationMovements = data.obligationMovements ?? [];
   const beforeEndObligations = allObligations.filter((ob) => Date.parse(ob.createdAt) < endExclusive.getTime());
   const beforeEndObligationMovements = allObligationMovements.filter((m) => Date.parse(m.createdAt) < endExclusive.getTime());
+  const allCross = data.crossMovements ?? [];
+  const beforeEndCross = allCross.filter((m) => Date.parse(m.createdAt) < endExclusive.getTime());
   const endBalances = data.accounts.map((account) => ({
     account,
-    balanceCents: accountBalanceCents(account, beforeEndTxs, beforeEndTransfers, beforeEndMovements, beforeEndObligations, beforeEndObligationMovements),
+    balanceCents: accountBalanceCents(account, beforeEndTxs, beforeEndTransfers, beforeEndMovements, beforeEndObligations, beforeEndObligationMovements, beforeEndCross, data.activeBoxId ?? null),
   }));
-  const summary = cashSummary({ accounts: data.accounts, transactions: beforeEndTxs, transfers: beforeEndTransfers, creditCards: data.creditCards ?? [], cardMovements: beforeEndMovements, obligations: beforeEndObligations, obligationMovements: beforeEndObligationMovements }, new Date(endExclusive.getTime()-1));
+  const summary = cashSummary({ accounts: data.accounts, transactions: beforeEndTxs, transfers: beforeEndTransfers, creditCards: data.creditCards ?? [], cardMovements: beforeEndMovements, obligations: beforeEndObligations, obligationMovements: beforeEndObligationMovements, crossMovements: beforeEndCross, activeBoxId: data.activeBoxId }, new Date(endExclusive.getTime()-1));
   const byCategory = new Map<CategoryId, CategoryTotals>();
   for (const tx of txs) {
     const row = byCategory.get(tx.category) ?? { category: tx.category, inCents: 0, outCents: 0, balanceCents: 0 };
@@ -960,7 +1043,7 @@ export function buildPeriodExportCsv(
     "",
     csvRow([labels.people ?? "people", labels.person ?? "person", labels.balance, labels.dueDate ?? "due date", labels.toReplace ?? "to replace"]),
     ...beforeEndObligations.map((ob) => { const os = obligationSummary({ obligationMovements: beforeEndObligationMovements }, ob, new Date(endExclusive.getTime()-1));
-      return csvRow([labels.obligationLabel ? labels.obligationLabel(ob.kind, "create") : ob.kind, ob.person, csvMoney(os.balanceCents), ob.dueDate ?? "", os.toReplaceCents > 0 ? csvMoney(os.toReplaceCents) : ""]); }),
+      return csvRow([labels.obligationLabel ? labels.obligationLabel(ob.kind, "create") : ob.kind, ob.counterpartyKind === "institution" ? `${ob.person} (${labels.institution ?? "institution"})` : ob.person, csvMoney(os.balanceCents), ob.dueDate ?? "", os.toReplaceCents > 0 ? csvMoney(os.toReplaceCents) : ""]); }),
     "",
     csvRow([labels.category, labels.monthIn, labels.spent, labels.percent]),
     ...categoryRows.map((row) => csvRow([
@@ -973,11 +1056,12 @@ export function buildPeriodExportCsv(
   const movements = allMovements.filter((m) => inPeriod(m.createdAt));
   const obligationById = new Map(allObligations.map((ob) => [ob.id, ob]));
   const items = [
-    ...txs.map((tx) => ({ createdAt: tx.createdAt, id: tx.id, tx, tr: null as Transfer | null, mv: null as CardMovement | null, ob: null as Obligation | null, om: null as ObligationMovement | null })),
-    ...transfers.map((tr) => ({ createdAt: tr.createdAt, id: tr.id, tx: null as Transaction | null, tr, mv: null as CardMovement | null, ob: null as Obligation | null, om: null as ObligationMovement | null })),
-    ...movements.map((mv) => ({ createdAt: mv.createdAt, id: mv.id, tx: null as Transaction | null, tr: null as Transfer | null, mv, ob: null as Obligation | null, om: null as ObligationMovement | null })),
-    ...allObligations.filter((ob) => inPeriod(ob.createdAt)).map((ob) => ({ createdAt: ob.createdAt, id: ob.id, tx: null as Transaction | null, tr: null as Transfer | null, mv: null as CardMovement | null, ob, om: null as ObligationMovement | null })),
-    ...allObligationMovements.filter((om) => inPeriod(om.createdAt) && obligationById.has(om.obligationId)).map((om) => ({ createdAt: om.createdAt, id: om.id, tx: null as Transaction | null, tr: null as Transfer | null, mv: null as CardMovement | null, ob: null as Obligation | null, om })),
+    ...txs.map((tx) => ({ createdAt: tx.createdAt, id: tx.id, tx, tr: null as Transfer | null, mv: null as CardMovement | null, ob: null as Obligation | null, om: null as ObligationMovement | null, cross: null as CrossBoxMovement | null })),
+    ...transfers.map((tr) => ({ createdAt: tr.createdAt, id: tr.id, tx: null as Transaction | null, tr, mv: null as CardMovement | null, ob: null as Obligation | null, om: null as ObligationMovement | null, cross: null as CrossBoxMovement | null })),
+    ...movements.map((mv) => ({ createdAt: mv.createdAt, id: mv.id, tx: null as Transaction | null, tr: null as Transfer | null, mv, ob: null as Obligation | null, om: null as ObligationMovement | null, cross: null as CrossBoxMovement | null })),
+    ...allObligations.filter((ob) => inPeriod(ob.createdAt)).map((ob) => ({ createdAt: ob.createdAt, id: ob.id, tx: null as Transaction | null, tr: null as Transfer | null, mv: null as CardMovement | null, ob, om: null as ObligationMovement | null, cross: null as CrossBoxMovement | null })),
+    ...allObligationMovements.filter((om) => inPeriod(om.createdAt) && obligationById.has(om.obligationId)).map((om) => ({ createdAt: om.createdAt, id: om.id, tx: null as Transaction | null, tr: null as Transfer | null, mv: null as CardMovement | null, ob: null as Obligation | null, om, cross: null as CrossBoxMovement | null })),
+    ...allCross.filter((cm) => inPeriod(cm.createdAt) && (cm.fromBoxId === data.activeBoxId || cm.toBoxId === data.activeBoxId)).map((cross) => ({ createdAt: cross.createdAt, id: cross.id, tx: null as Transaction | null, tr: null as Transfer | null, mv: null as CardMovement | null, ob: null as Obligation | null, om: null as ObligationMovement | null, cross })),
   ].sort((a, b) => a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt));
   for (const item of items) {
     const when = local(item.createdAt);
@@ -1003,7 +1087,7 @@ export function buildPeriodExportCsv(
       lines.push(csvRow([
         when.date, ob.hasTime ? when.time : labels.noTime,
         labels.obligationLabel ? labels.obligationLabel(ob.kind, "create") : ob.kind,
-        ob.description, ob.person, "", labels.accountLabel(ob.accountId),
+        ob.description, ob.counterpartyKind === "institution" ? `${ob.person} (${labels.institution ?? "institution"})` : ob.person, "", labels.accountLabel(ob.accountId),
         csvMoney(obligationPrincipalEffectCents(ob)),
       ]));
     } else if (item.om) {
@@ -1012,8 +1096,20 @@ export function buildPeriodExportCsv(
       lines.push(csvRow([
         when.date, om.hasTime ? when.time : labels.noTime,
         labels.obligationLabel ? labels.obligationLabel(ob.kind, om.kind) : om.kind,
-        om.description, ob.person, om.interestCents > 0 ? `${labels.amount}: ${csvMoney(om.interestCents)}` : "",
+        om.description, ob.counterpartyKind === "institution" ? `${ob.person} (${labels.institution ?? "institution"})` : ob.person, om.interestCents > 0 ? `${labels.amount}: ${csvMoney(om.interestCents)}` : "",
         labels.accountLabel(om.accountId), csvMoney(obligationMovementEffectCents(ob.kind, om)),
+      ]));
+    } else if (item.cross) {
+      const cm = item.cross;
+      const boxName = (id: string, snap: string | null) => labels.boxLabel ? labels.boxLabel(id, snap) : (snap ?? id);
+      const outgoing = cm.fromBoxId === data.activeBoxId;
+      lines.push(csvRow([
+        when.date, cm.hasTime ? when.time : labels.noTime,
+        cm.kind === "transfer" ? (labels.boxTransfer ?? "transfer between boxes") : cm.kind === "loan" ? (labels.boxLoan ?? "loan between boxes") : (labels.boxLoanReturn ?? "box loan return"),
+        cm.description, `${boxName(cm.fromBoxId, cm.fromBoxName)} -> ${boxName(cm.toBoxId, cm.toBoxName)}`,
+        outgoing ? (cm.fromAccountName ?? labels.accountLabel(cm.fromAccountId)) : (cm.toAccountName ?? labels.accountLabel(cm.toAccountId)),
+        outgoing ? boxName(cm.toBoxId, cm.toBoxName) : boxName(cm.fromBoxId, cm.fromBoxName),
+        csvMoney(outgoing ? -cm.amountCents : cm.amountCents),
       ]));
     } else if (item.tr) {
       const tr = item.tr;
@@ -1111,7 +1207,7 @@ export function sanitizeTransactions(
   return sortTransactions(result);
 }
 
-export function sanitizeCashData(value: unknown): NormalizedCashData {
+export function sanitizeBoxContent(value: unknown): BoxContent {
   const data = (value ?? {}) as Partial<CashData>;
   const categories = sanitizeCategories(data.categories);
   let accounts: Account[]; let methods: PaymentMethod[];
@@ -1127,8 +1223,8 @@ export function sanitizeCashData(value: unknown): NormalizedCashData {
   const creditCards = sanitizeCreditCards(data.creditCards, accounts);
   const cardIds = new Set(creditCards.map((c) => c.id));
   const cleanMethods = methods.map((m) => ({ ...m, cardId: m.cardId && cardIds.has(m.cardId) ? m.cardId : null }));
+  const obligations = sanitizeObligations(data.obligations, accounts);
   return {
-    version: 1,
     categories,
     accounts,
     methods: cleanMethods,
@@ -1136,10 +1232,110 @@ export function sanitizeCashData(value: unknown): NormalizedCashData {
     transfers: sanitizeTransfers(data.transfers, accountIds),
     creditCards,
     cardMovements: sanitizeCardMovements(data.cardMovements),
-    obligations: sanitizeObligations(data.obligations, accounts),
-    obligationMovements: sanitizeObligationMovements(data.obligationMovements, sanitizeObligations(data.obligations, accounts)),
+    obligations,
+    obligationMovements: sanitizeObligationMovements(data.obligationMovements, obligations),
     transactions: sanitizeTransactions(data.transactions, new Set(categories.map((c) => c.id)), accounts, cleanMethods),
     resetAt: typeof data.resetAt === "string" && !Number.isNaN(Date.parse(data.resetAt)) ? data.resetAt : null,
+  };
+}
+export function emptyBoxContent(): BoxContent {
+  return sanitizeBoxContent({ version: 1, transactions: [] });
+}
+export function boxContentOf(data: NormalizedCashData): BoxContent {
+  return {
+    transactions: data.transactions, categories: data.categories,
+    accounts: data.accounts, methods: data.methods, wallets: data.wallets,
+    transfers: data.transfers, creditCards: data.creditCards,
+    cardMovements: data.cardMovements, obligations: data.obligations,
+    obligationMovements: data.obligationMovements, resetAt: data.resetAt,
+  };
+}
+function sanitizeDeletedBoxes(value: unknown): DeletedBox[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>(); const result: DeletedBox[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<DeletedBox>;
+    if (!isWalletId(raw.id) || seen.has(raw.id) || !cleanIso(raw.deletedAt)) continue;
+    seen.add(raw.id);
+    result.push({ id: raw.id, deletedAt: raw.deletedAt as string });
+  }
+  return result;
+}
+function sanitizeBoxes(value: unknown, activeBoxId: string, deleted: readonly DeletedBox[]): CashBox[] {
+  const deletedIds = new Set(deleted.map((d) => d.id));
+  const seen = new Set<string>(); const result: CashBox[] = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!item || typeof item !== "object") continue;
+      const raw = item as Partial<CashBox>;
+      if (!isWalletId(raw.id) || seen.has(raw.id)) continue;
+      if (deletedIds.has(raw.id) && raw.id !== activeBoxId) continue;
+      seen.add(raw.id);
+      result.push({
+        id: raw.id, name: cleanName(raw.name), archived: raw.archived === true,
+        updatedAt: cleanIso(raw.updatedAt) ?? new Date(0).toISOString(),
+        data: raw.id === activeBoxId ? null
+          : raw.data && typeof raw.data === "object" ? sanitizeBoxContent(raw.data)
+          : emptyBoxContent(),
+      });
+    }
+  }
+  if (!seen.has(activeBoxId)) {
+    result.unshift({ id: activeBoxId, name: activeBoxId === MAIN_BOX_ID ? null : activeBoxId, archived: false, updatedAt: new Date(0).toISOString(), data: null });
+  }
+  if (result.every((b) => b.archived)) {
+    const active = result.find((b) => b.id === activeBoxId);
+    if (active) active.archived = false;
+  }
+  return result;
+}
+function sanitizeCrossSnapshot(value: unknown): CrossBoxSnapshot | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<CrossBoxMovement>;
+  if ((raw.kind !== "transfer" && raw.kind !== "loan" && raw.kind !== "loanReturn") ||
+    !isWalletId(raw.fromBoxId) || !isWalletId(raw.toBoxId) || raw.fromBoxId === raw.toBoxId ||
+    !isWalletId(raw.fromAccountId) || !isWalletId(raw.toAccountId) ||
+    typeof raw.amountCents !== "number" || !Number.isFinite(raw.amountCents) || raw.amountCents <= 0 ||
+    !cleanIso(raw.createdAt)) return null;
+  return {
+    kind: raw.kind, loanId: typeof raw.loanId === "string" && raw.loanId ? raw.loanId : null,
+    fromBoxId: raw.fromBoxId, fromBoxName: cleanSnapshotName(raw.fromBoxName),
+    fromAccountId: raw.fromAccountId, fromAccountName: cleanSnapshotName(raw.fromAccountName),
+    toBoxId: raw.toBoxId, toBoxName: cleanSnapshotName(raw.toBoxName),
+    toAccountId: raw.toAccountId, toAccountName: cleanSnapshotName(raw.toAccountName),
+    amountCents: Math.round(raw.amountCents),
+    description: typeof raw.description === "string" ? raw.description : "",
+    dueDate: cleanDueDate(raw.dueDate), installments: clampInstallments(raw.installments),
+    createdAt: raw.createdAt as string, hasTime: cleanHasTime(raw.hasTime, raw.createdAt as string),
+  };
+}
+export function sanitizeCrossMovements(value: unknown): CrossBoxMovement[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>(); const result: CrossBoxMovement[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as Partial<CrossBoxMovement>;
+    const snap = sanitizeCrossSnapshot(raw);
+    if (!snap || typeof raw.id !== "string" || !raw.id || seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    result.push({ id: raw.id, ...snap, updatedAt: cleanIso(raw.updatedAt) ?? snap.createdAt,
+      revisions: sanitizeRevisions(raw.revisions, sanitizeCrossSnapshot) });
+  }
+  return result.sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt));
+}
+export function sanitizeCashData(value: unknown): NormalizedCashData {
+  const data = (value ?? {}) as Partial<CashData>;
+  const content = sanitizeBoxContent(data);
+  const deletedBoxes = sanitizeDeletedBoxes(data.deletedBoxes);
+  const activeBoxId = isWalletId(data.activeBoxId) ? data.activeBoxId : MAIN_BOX_ID;
+  return {
+    version: 1,
+    ...content,
+    boxes: sanitizeBoxes(data.boxes, activeBoxId, deletedBoxes),
+    activeBoxId,
+    crossMovements: sanitizeCrossMovements(data.crossMovements),
+    deletedBoxes: deletedBoxes.filter((d) => d.id !== activeBoxId),
   };
 }
 
@@ -1536,11 +1732,34 @@ export function mergeRevisionHistories(
       return { ...winner, revisions: mergeRevisionLists(item.revisions, rival.revisions) } as T;
     });
   };
+  // Caixas: lapides dos dois lados vencem (apagado nao ressuscita);
+  // caixa que so existe no outro lado entra, salvo se apagado aqui.
+  const deletedById = new Map<string, DeletedBox>();
+  for (const d of [...(chosen.deletedBoxes ?? []), ...(other.deletedBoxes ?? [])]) {
+    const prev = deletedById.get(d.id);
+    if (!prev || d.deletedAt > prev.deletedAt) deletedById.set(d.id, d);
+  }
+  const chosenBoxIds = new Set((chosen.boxes ?? []).map((b) => b.id));
+  const otherBoxById = new Map((other.boxes ?? []).map((b) => [b.id, b]));
+  const boxes = (chosen.boxes ?? []).map((box) => {
+    const rival = otherBoxById.get(box.id);
+    if (!rival || box.id === chosen.activeBoxId) return box;
+    return rival.updatedAt > box.updatedAt ? rival : box;
+  });
+  for (const box of other.boxes ?? []) {
+    if (chosenBoxIds.has(box.id) || deletedById.has(box.id)) continue;
+    boxes.push(box.id === other.activeBoxId
+      ? { ...box, data: boxContentOf(other) }
+      : box);
+  }
   return {
     ...chosen,
     transactions: sortTransactions(transactions),
     transfers,
     cardMovements,
+    boxes,
+    deletedBoxes: [...deletedById.values()].filter((d) => d.id !== chosen.activeBoxId),
+    crossMovements: mergeById(chosen.crossMovements ?? [], other.crossMovements ?? []),
     // Existencia segue o lado escolhido: apagado nao ressuscita;
     // edicao mais nova vence e revisoes dos dois lados se unem.
     obligations: mergeById(chosen.obligations ?? [], other.obligations ?? []),
@@ -1692,18 +1911,27 @@ export function creditCardSummary(data: Pick<NormalizedCashData,"transactions"|"
     availableCents: totalLimitCents-unpaidCents, unpaidCents, reservedCents, futureCommittedCents, nextInvoiceCents, nextDueAt };
 }
 export type CashSummary = { accountsCents:number; investedCents:number; totalCents:number; reservedCents:number; cardReservedCents:number; heldCents:number; debtCents:number; receivableCents:number; toReplaceCents:number; freeCents:number; futureCommittedCents:number };
-export function cashSummary(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements"|"obligations"|"obligationMovements">>, now: Date = new Date()): CashSummary {
+export function cashSummary(data: Pick<NormalizedCashData,"accounts"|"transactions"|"transfers"> & Partial<Pick<NormalizedCashData,"creditCards"|"cardMovements"|"obligations"|"obligationMovements"|"crossMovements"|"activeBoxId">>, now: Date = new Date()): CashSummary {
   const movements = data.cardMovements ?? [];
   const obligations = data.obligations ?? [];
   const obligationMovements = data.obligationMovements ?? [];
-  const accountsCents = data.accounts.reduce((s,a)=>s+accountBalanceCents(a,data.transactions,data.transfers,movements,obligations,obligationMovements),0);
+  const crossMovements = data.crossMovements ?? [];
+  const boxId = data.activeBoxId ?? null;
+  const accountsCents = data.accounts.reduce((s,a)=>s+accountBalanceCents(a,data.transactions,data.transfers,movements,obligations,obligationMovements,crossMovements,boxId),0);
   const summaries = (data.creditCards??[]).map((c)=>creditCardSummary({transactions:data.transactions,cardMovements:movements},c,now));
   const investedCents = summaries.reduce((s,c)=>s+c.investedCents,0);
   const cardReservedCents = summaries.reduce((s,c)=>s+c.reservedCents,0);
   const people = obligations.map((ob)=>obligationSummary({obligationMovements},ob,now));
   const heldCents = people.filter((o)=>o.obligation.kind==="held").reduce((s,o)=>s+o.balanceCents,0);
-  const debtCents = people.filter((o)=>o.obligation.kind==="debt").reduce((s,o)=>s+o.balanceCents,0);
-  const receivableCents = people.filter((o)=>o.obligation.kind==="receivable").reduce((s,o)=>s+o.balanceCents,0);
+  let debtCents = people.filter((o)=>o.obligation.kind==="debt").reduce((s,o)=>s+o.balanceCents,0);
+  let receivableCents = people.filter((o)=>o.obligation.kind==="receivable").reduce((s,o)=>s+o.balanceCents,0);
+  // Emprestimo entre caixas: divida de quem recebeu, a receber de quem emprestou.
+  if (boxId) for (const loan of crossMovements) {
+    if (loan.kind !== "loan") continue;
+    const outstanding = crossLoanOutstandingCents(crossMovements, loan.id);
+    if (loan.toBoxId === boxId) debtCents += outstanding;
+    if (loan.fromBoxId === boxId) receivableCents += outstanding;
+  }
   const toReplaceCents = people.reduce((s,o)=>s+o.toReplaceCents,0);
   // Reservado = fatura do cartao + dinheiro guardado de terceiros
   // (esta no caixa, mas nao e livre). Divida fica separada: o
@@ -1759,6 +1987,7 @@ function sanitizeObligationSnapshot(value: unknown): ObligationSnapshot | null {
     typeof raw.principalCents !== "number" || !Number.isFinite(raw.principalCents) || raw.principalCents <= 0 ||
     !isWalletId(raw.accountId) || !cleanIso(raw.createdAt)) return null;
   return { kind: raw.kind, person: raw.person.trim().slice(0, 60),
+    counterpartyKind: raw.counterpartyKind === "institution" ? "institution" : "person",
     principalCents: Math.round(raw.principalCents), accountId: raw.accountId,
     accountName: cleanSnapshotName(raw.accountName),
     description: typeof raw.description === "string" ? raw.description : "",
@@ -1789,7 +2018,7 @@ export function sanitizeObligations(value: unknown, accounts: readonly Account[]
     const snap = sanitizeObligationSnapshot(raw);
     if (!snap || typeof raw.id !== "string" || !raw.id || seen.has(raw.id)) continue;
     seen.add(raw.id);
-    result.push({ id: raw.id, kind: snap.kind, person: snap.person,
+    result.push({ id: raw.id, kind: snap.kind, person: snap.person, counterpartyKind: snap.counterpartyKind,
       principalCents: snap.principalCents,
       accountId: accountIds.has(snap.accountId) ? snap.accountId : fallback,
       description: snap.description, dueDate: snap.dueDate, installments: snap.installments,
@@ -1822,10 +2051,11 @@ export function sanitizeObligationMovements(value: unknown, obligations: readonl
   }
   return result.sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt));
 }
-export function makeObligation(input: { kind: ObligationKind; person: string; principalCents: number; accountId: AccountId; description?: string; dueDate?: string | null; installments?: number; now?: Date; hasTime?: boolean }): Obligation {
+export function makeObligation(input: { kind: ObligationKind; person: string; counterpartyKind?: CounterpartyKind; principalCents: number; accountId: AccountId; description?: string; dueDate?: string | null; installments?: number; now?: Date; hasTime?: boolean }): Obligation {
   const now = input.now ?? new Date();
   return { id: `obligation-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
     kind: input.kind, person: input.person.trim().slice(0, 60),
+    counterpartyKind: input.counterpartyKind === "institution" ? "institution" : "person",
     principalCents: Math.round(input.principalCents), accountId: input.accountId,
     description: (input.description ?? "").trim(), dueDate: cleanDueDate(input.dueDate),
     installments: clampInstallments(input.installments),
@@ -1903,7 +2133,7 @@ export function addObligationMovement(data: NormalizedCashData, input: {
   return { ...data, transactions, obligationMovements: [mv, ...data.obligationMovements] };
 }
 export function editObligation(data: NormalizedCashData, id: string, patch: {
-  person: string; principalCents: number; accountId: AccountId; accountName?: string | null;
+  person: string; counterpartyKind?: CounterpartyKind; principalCents: number; accountId: AccountId; accountName?: string | null;
   description: string; dueDate: string | null; installments: number;
   createdAt: string; hasTime: boolean;
 }, editedAt: Date = new Date(), beforeAccountName: string | null = null): NormalizedCashData {
@@ -1916,12 +2146,13 @@ export function editObligation(data: NormalizedCashData, id: string, patch: {
     .filter((mv) => mv.obligationId === id)
     .reduce((s, mv) => s + (mv.kind === "increase" ? mv.amountCents : mv.kind === "decrease" ? -mv.amountCents : 0), 0);
   if (rawBalance < 0 || summary.toReplaceCents > summary.balanceCents) return data;
-  const before: ObligationSnapshot = { kind: current.kind, person: current.person,
+  const before: ObligationSnapshot = { kind: current.kind, person: current.person, counterpartyKind: current.counterpartyKind ?? "person",
     principalCents: current.principalCents, accountId: current.accountId,
     accountName: beforeAccountName, description: current.description,
     dueDate: current.dueDate, installments: current.installments,
     createdAt: current.createdAt, hasTime: current.hasTime };
   const after: ObligationSnapshot = { ...before, person: patch.person.trim().slice(0, 60),
+    counterpartyKind: patch.counterpartyKind === "institution" ? "institution" : patch.counterpartyKind === "person" ? "person" : before.counterpartyKind,
     principalCents: Math.round(patch.principalCents), accountId: patch.accountId,
     accountName: patch.accountName ?? null, description: patch.description.trim(),
     dueDate: cleanDueDate(patch.dueDate), installments: clampInstallments(patch.installments),
@@ -1930,7 +2161,7 @@ export function editObligation(data: NormalizedCashData, id: string, patch: {
   if (!changed) return data;
   const iso = editedAt.toISOString();
   return { ...data, obligations: data.obligations.map((ob) => ob.id === id
-    ? { ...ob, person: after.person, principalCents: after.principalCents,
+    ? { ...ob, person: after.person, counterpartyKind: after.counterpartyKind, principalCents: after.principalCents,
         accountId: after.accountId, description: after.description, dueDate: after.dueDate,
         installments: after.installments, createdAt: after.createdAt, hasTime: after.hasTime,
         updatedAt: iso, revisions: [...ob.revisions, { editedAt: iso, before, after }] }
@@ -2001,3 +2232,596 @@ export function deleteObligation(data: NormalizedCashData, id: string): Normaliz
     obligationMovements: data.obligationMovements.filter((mv) => mv.obligationId !== id),
     transactions: data.transactions.filter((tx) => !linked.has(tx.id)) };
 }
+
+/* ── Varios caixas que se comunicam ────────────────────────────────
+ * Cada caixa tem contas, formas, categorias, cartao e pessoas
+ * proprios. O ativo mora no topo; trocar guarda o conteudo atual
+ * em `boxes` e carrega o do destino. Transferencia e emprestimo
+ * entre caixas moram em `crossMovements` (globais), mexem nas
+ * contas dos dois lados e nunca viram receita nem despesa.
+ */
+export function activeBox(data: NormalizedCashData): CashBox {
+  return data.boxes.find((b) => b.id === data.activeBoxId) ?? data.boxes[0];
+}
+export function boxContentFor(data: NormalizedCashData, boxId: string): BoxContent {
+  if (boxId === data.activeBoxId) return boxContentOf(data);
+  return data.boxes.find((b) => b.id === boxId)?.data ?? emptyBoxContent();
+}
+export function boxNameTaken(boxes: readonly CashBox[], name: string, exceptId?: string, labelOf: (b: CashBox) => string = (b) => b.name ?? b.id): boolean {
+  const wanted = name.trim().toLocaleLowerCase();
+  return boxes.some((b) => b.id !== exceptId && labelOf(b).trim().toLocaleLowerCase() === wanted);
+}
+function withActiveStored(data: NormalizedCashData, now: Date): CashBox[] {
+  return data.boxes.map((b) => b.id === data.activeBoxId
+    ? { ...b, data: boxContentOf(data), updatedAt: now.toISOString() }
+    : b);
+}
+export function switchBox(data: NormalizedCashData, boxId: string, now: Date = new Date()): NormalizedCashData {
+  if (boxId === data.activeBoxId) return data;
+  const target = data.boxes.find((b) => b.id === boxId);
+  if (!target) return data;
+  const boxes = withActiveStored(data, now).map((b) =>
+    b.id === boxId ? { ...b, data: null } : b);
+  return sanitizeCashData({
+    version: 1, ...(target.data ?? emptyBoxContent()),
+    boxes, activeBoxId: boxId,
+    crossMovements: data.crossMovements, deletedBoxes: data.deletedBoxes,
+  });
+}
+export function createBox(data: NormalizedCashData, name: string, now: Date = new Date()): NormalizedCashData {
+  const clean = name.trim().slice(0, 40);
+  if (!clean) return data;
+  const box: CashBox = {
+    id: `box-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+    name: clean, archived: false, updatedAt: now.toISOString(), data: emptyBoxContent(),
+  };
+  const withBox: NormalizedCashData = { ...data, boxes: [...data.boxes, box] };
+  return switchBox(withBox, box.id, now);
+}
+export function renameBox(data: NormalizedCashData, boxId: string, name: string, now: Date = new Date()): NormalizedCashData {
+  const clean = name.trim().slice(0, 40);
+  if (!clean) return data;
+  return { ...data, boxes: data.boxes.map((b) => b.id === boxId ? { ...b, name: clean, updatedAt: now.toISOString() } : b) };
+}
+export function setBoxArchived(data: NormalizedCashData, boxId: string, archived: boolean, now: Date = new Date()): NormalizedCashData {
+  if (archived && data.boxes.filter((b) => !b.archived).length <= 1) return data;
+  let next: NormalizedCashData = { ...data, boxes: data.boxes.map((b) => b.id === boxId ? { ...b, archived, updatedAt: now.toISOString() } : b) };
+  if (archived && boxId === data.activeBoxId) {
+    const other = next.boxes.find((b) => !b.archived && b.id !== boxId);
+    if (other) next = switchBox(next, other.id, now);
+  }
+  return next;
+}
+/** Apaga o caixa e os registros dele; o historico entre caixas fica nos outros. */
+export function deleteBox(data: NormalizedCashData, boxId: string, now: Date = new Date()): NormalizedCashData {
+  if (data.boxes.length <= 1 || !data.boxes.some((b) => b.id === boxId)) return data;
+  let next = data;
+  if (boxId === data.activeBoxId) {
+    const other = data.boxes.find((b) => b.id !== boxId && !b.archived) ?? data.boxes.find((b) => b.id !== boxId);
+    if (!other) return data;
+    next = switchBox(data, other.id, now);
+  }
+  return {
+    ...next,
+    boxes: next.boxes.filter((b) => b.id !== boxId),
+    deletedBoxes: [...next.deletedBoxes.filter((d) => d.id !== boxId), { id: boxId, deletedAt: now.toISOString() }],
+  };
+}
+export function crossLoanOutstandingCents(crossMovements: readonly CrossBoxMovement[], loanId: string): number {
+  const loan = crossMovements.find((m) => m.id === loanId && m.kind === "loan");
+  if (!loan) return 0;
+  const returned = crossMovements
+    .filter((m) => m.kind === "loanReturn" && m.loanId === loanId)
+    .reduce((sum, m) => sum + m.amountCents, 0);
+  return Math.max(0, loan.amountCents - returned);
+}
+export function makeCrossMovement(input: {
+  kind: CrossBoxKind; loanId?: string | null;
+  fromBoxId: string; fromBoxName?: string | null; fromAccountId: AccountId; fromAccountName?: string | null;
+  toBoxId: string; toBoxName?: string | null; toAccountId: AccountId; toAccountName?: string | null;
+  amountCents: number; description?: string; dueDate?: string | null; installments?: number;
+  now?: Date; hasTime?: boolean;
+}): CrossBoxMovement {
+  const now = input.now ?? new Date();
+  return {
+    id: `cross-${now.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
+    kind: input.kind, loanId: input.loanId ?? null,
+    fromBoxId: input.fromBoxId, fromBoxName: input.fromBoxName ?? null,
+    fromAccountId: input.fromAccountId, fromAccountName: input.fromAccountName ?? null,
+    toBoxId: input.toBoxId, toBoxName: input.toBoxName ?? null,
+    toAccountId: input.toAccountId, toAccountName: input.toAccountName ?? null,
+    amountCents: Math.round(input.amountCents), description: (input.description ?? "").trim(),
+    dueDate: cleanDueDate(input.dueDate), installments: clampInstallments(input.installments),
+    createdAt: now.toISOString(), updatedAt: now.toISOString(),
+    hasTime: input.hasTime ?? true, revisions: [],
+  };
+}
+export function addCrossMovement(data: NormalizedCashData, movement: CrossBoxMovement): NormalizedCashData {
+  if (movement.fromBoxId === movement.toBoxId || movement.amountCents <= 0) return data;
+  if (movement.kind === "loanReturn") {
+    if (!movement.loanId || movement.amountCents > crossLoanOutstandingCents(data.crossMovements, movement.loanId)) return data;
+  }
+  return { ...data, crossMovements: [movement, ...data.crossMovements] };
+}
+export function editCrossMovement(data: NormalizedCashData, id: string, patch: {
+  fromBoxId: string; fromBoxName?: string | null; fromAccountId: AccountId; fromAccountName?: string | null;
+  toBoxId: string; toBoxName?: string | null; toAccountId: AccountId; toAccountName?: string | null;
+  amountCents: number; description: string; dueDate: string | null; installments: number;
+  createdAt: string; hasTime: boolean;
+}, editedAt: Date = new Date()): NormalizedCashData {
+  const current = data.crossMovements.find((m) => m.id === id);
+  if (!current || patch.fromBoxId === patch.toBoxId || patch.amountCents <= 0) return data;
+  const before: CrossBoxSnapshot = {
+    kind: current.kind, loanId: current.loanId,
+    fromBoxId: current.fromBoxId, fromBoxName: current.fromBoxName,
+    fromAccountId: current.fromAccountId, fromAccountName: current.fromAccountName,
+    toBoxId: current.toBoxId, toBoxName: current.toBoxName,
+    toAccountId: current.toAccountId, toAccountName: current.toAccountName,
+    amountCents: current.amountCents, description: current.description,
+    dueDate: current.dueDate, installments: current.installments,
+    createdAt: current.createdAt, hasTime: current.hasTime,
+  };
+  const after: CrossBoxSnapshot = {
+    ...before,
+    fromBoxId: patch.fromBoxId, fromBoxName: patch.fromBoxName ?? null,
+    fromAccountId: patch.fromAccountId, fromAccountName: patch.fromAccountName ?? null,
+    toBoxId: patch.toBoxId, toBoxName: patch.toBoxName ?? null,
+    toAccountId: patch.toAccountId, toAccountName: patch.toAccountName ?? null,
+    amountCents: Math.round(patch.amountCents), description: patch.description.trim(),
+    dueDate: cleanDueDate(patch.dueDate), installments: clampInstallments(patch.installments),
+    createdAt: patch.createdAt, hasTime: patch.hasTime,
+  };
+  const strip = (snap: CrossBoxSnapshot) => JSON.stringify({ ...snap, fromBoxName: null, toBoxName: null, fromAccountName: null, toAccountName: null });
+  if (strip(before) === strip(after)) return data;
+  // Devolucao editada nao pode passar do emprestimo; emprestimo
+  // editado nao pode ficar menor que o ja devolvido.
+  if (current.kind === "loanReturn" && current.loanId) {
+    const others = data.crossMovements.filter((m) => m.id !== id);
+    if (after.amountCents > crossLoanOutstandingCents(others, current.loanId)) return data;
+  }
+  if (current.kind === "loan") {
+    const returned = data.crossMovements
+      .filter((m) => m.kind === "loanReturn" && m.loanId === id)
+      .reduce((sum, m) => sum + m.amountCents, 0);
+    if (after.amountCents < returned) return data;
+  }
+  const iso = editedAt.toISOString();
+  return { ...data, crossMovements: data.crossMovements.map((m) => m.id === id
+    ? { ...m, ...after, updatedAt: iso, revisions: [...m.revisions, { editedAt: iso, before, after }] }
+    : m) };
+}
+export function deleteCrossMovement(data: NormalizedCashData, id: string): NormalizedCashData {
+  // Apagar o emprestimo apaga as devolucoes ligadas, sem orfao.
+  return { ...data, crossMovements: data.crossMovements.filter((m) => m.id !== id && m.loanId !== id) };
+}
+export type BoxSummary = { box: CashBox; summary: CashSummary };
+export function boxSummaries(data: NormalizedCashData, now: Date = new Date()): BoxSummary[] {
+  return data.boxes.map((box) => {
+    const content = boxContentFor(data, box.id);
+    return { box, summary: cashSummary({ ...content, crossMovements: data.crossMovements, activeBoxId: box.id }, now) };
+  });
+}
+/** Visao geral: soma todos os caixas sem misturar os registros. */
+export function allBoxesSummary(data: NormalizedCashData, now: Date = new Date()): CashSummary {
+  const rows = boxSummaries(data, now).map((row) => row.summary);
+  const sum = (pick: (s: CashSummary) => number) => rows.reduce((total, s) => total + pick(s), 0);
+  return {
+    accountsCents: sum((s) => s.accountsCents), investedCents: sum((s) => s.investedCents),
+    totalCents: sum((s) => s.totalCents), reservedCents: sum((s) => s.reservedCents),
+    cardReservedCents: sum((s) => s.cardReservedCents), heldCents: sum((s) => s.heldCents),
+    debtCents: sum((s) => s.debtCents), receivableCents: sum((s) => s.receivableCents),
+    toReplaceCents: sum((s) => s.toReplaceCents), freeCents: sum((s) => s.freeCents),
+    futureCommittedCents: sum((s) => s.futureCommittedCents),
+  };
+}
+
+
+/* ── PDF A4 do caixa ───────────────────────────────────────────────
+ * Gerado no aparelho, sem enviar dados para servidor. Gerador
+ * proprio pequeno (Helvetica, WinAnsi): folha A4 com margens,
+ * cabecalho com caixa e periodo, resumo, contas, grafico de 6
+ * meses, categorias com porcentagem, cartao, pessoas e
+ * instituicoes, movimentos entre caixas e extrato do periodo.
+ * Numeros vem das mesmas funcoes da tela, para conferir.
+ */
+export type PdfLabels = {
+  title: string; period: string; monthIn: string; monthOut: string;
+  balance: string; totalCash: string; reserved: string; free: string;
+  invested: string; heldMoney: string; debts: string; receivables: string;
+  toReplace: string; accounts: string; account: string; chartTitle: string;
+  byCategory: string; category: string; spent: string; percent: string;
+  creditCards: string; limit: string; available: string; invoice: string;
+  people: string; person: string; institution: string; dueDate: string;
+  settled: string; statement: string; date: string; type: string;
+  description: string; method: string; amount: string; noTime: string;
+  transfer: string; boxes: string; boxTransfer: string; boxLoan: string;
+  boxLoanReturn: string; page: string; futureCommitted: string;
+  invoicePayment: string; applyLimit: string; redeemLimit: string;
+  categoryLabel: (id: string) => string;
+  accountLabel: (id: string) => string;
+  methodLabel: (tx: Transaction) => string;
+  cardLabel: (id: string, snapshot?: string | null) => string;
+  boxLabel: (id: string, snapshot?: string | null) => string;
+  obligationLabel: (kind: ObligationKind, action: "create" | ObligationMovementKind) => string;
+  monthLabel: (year: number, month: number) => string;
+};
+
+const PAGE_W = 595.28; // A4 em pontos
+const PAGE_H = 841.89;
+const MARGIN = 42;
+const CONTENT_W = PAGE_W - MARGIN * 2;
+
+// WinAnsi: acentos latinos direto; simbolos comuns viram ASCII.
+const REPLACEMENTS: Record<string, string> = {
+  "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"',
+  "…": "...", "→": "->", "−": "-", "·": "-", "■": "#", "□": "o",
+  "✓": "v", "×": "x", "€": "EUR",
+};
+function winAnsiBytes(text: string): number[] {
+  const bytes: number[] = [];
+  for (const ch of text) {
+    const mapped = REPLACEMENTS[ch] ?? ch;
+    for (const c of mapped) {
+      const code = c.codePointAt(0) ?? 63;
+      bytes.push(code >= 32 && code <= 255 ? code : 63);
+    }
+  }
+  return bytes;
+}
+function pdfString(text: string): string {
+  return "(" + winAnsiBytes(text).map((b) =>
+    b === 40 ? "\\(" : b === 41 ? "\\)" : b === 92 ? "\\\\"
+    : b < 32 || b > 126 ? "\\" + b.toString(8).padStart(3, "0")
+    : String.fromCharCode(b)).join("") + ")";
+}
+// Largura aproximada Helvetica (unidades de 1000).
+function textWidth(text: string, size: number, bold = false): number {
+  let units = 0;
+  for (const ch of text) {
+    if ("ilj.,:;'|! ".includes(ch)) units += 278;
+    else if ("ftr-()[]".includes(ch)) units += 333;
+    else if ("mwMW".includes(ch)) units += 889;
+    else if (ch >= "0" && ch <= "9") units += 556;
+    else if (ch === ch.toUpperCase() && ch !== ch.toLowerCase()) units += 667;
+    else units += 556;
+  }
+  return (units / 1000) * size * (bold ? 1.04 : 1);
+}
+function truncate(text: string, maxWidth: number, size: number, bold = false): string {
+  if (textWidth(text, size, bold) <= maxWidth) return text;
+  let out = text;
+  while (out.length > 1 && textWidth(out + "...", size, bold) > maxWidth) out = out.slice(0, -1);
+  return out + "...";
+}
+
+type Op = string;
+class PdfDoc {
+  pages: Op[][] = [[]];
+  y = PAGE_H - MARGIN - 34;
+  header: string; period: string; pageLabel: string;
+  constructor(header: string, period: string, pageLabel: string) {
+    this.header = header; this.period = period; this.pageLabel = pageLabel;
+  }
+  private ops() { return this.pages[this.pages.length - 1]; }
+  newPage() { this.pages.push([]); this.y = PAGE_H - MARGIN - 34; }
+  ensure(height: number) { if (this.y - height < MARGIN + 18) this.newPage(); }
+  text(x: number, y: number, value: string, size = 10, bold = false, gray = 0.12) {
+    this.ops().push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${gray} g 1 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)} Tm ${pdfString(value)} Tj ET`);
+  }
+  textRight(xRight: number, y: number, value: string, size = 10, bold = false, gray = 0.12) {
+    this.text(xRight - textWidth(value, size, bold), y, value, size, bold, gray);
+  }
+  line(x1: number, x2: number, y: number, gray = 0.78, width = 0.7) {
+    this.ops().push(`${gray} G ${width} w ${x1.toFixed(1)} ${y.toFixed(1)} m ${x2.toFixed(1)} ${y.toFixed(1)} l S`);
+  }
+  rect(x: number, y: number, w: number, h: number, gray: number) {
+    this.ops().push(`${gray} g ${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} re f`);
+  }
+  heading(value: string) {
+    this.ensure(30);
+    this.y -= 14;
+    this.text(MARGIN, this.y, truncate(value, CONTENT_W, 13, true), 13, true, 0.08);
+    this.y -= 6;
+    this.line(MARGIN, PAGE_W - MARGIN, this.y, 0.55, 1);
+    this.y -= 14;
+  }
+  row(cells: { text: string; width: number; right?: boolean; bold?: boolean }[], size = 9.5) {
+    this.ensure(15);
+    let x = MARGIN;
+    for (const cell of cells) {
+      const value = truncate(cell.text, cell.width - 6, size, cell.bold);
+      if (cell.right) this.textRight(x + cell.width - 2, this.y, value, size, cell.bold);
+      else this.text(x + 2, this.y, value, size, cell.bold);
+      x += cell.width;
+    }
+    this.y -= 14;
+  }
+  finish(): Uint8Array {
+    const total = this.pages.length;
+    const objects: string[] = [];
+    const add = (body: string) => { objects.push(body); return objects.length; };
+    // 1 catalogo, 2 paginas, 3/4 fontes; paginas e conteudos depois.
+    const pageIds: number[] = [];
+    const contentIds: number[] = [];
+    for (let i = 0; i < total; i += 1) { pageIds.push(5 + i * 2); contentIds.push(6 + i * 2); }
+    add(`<< /Type /Catalog /Pages 2 0 R >>`);
+    add(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${total} >>`);
+    add(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`);
+    add(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`);
+    this.pages.forEach((ops, index) => {
+      const headerOps: Op[] = [];
+      const push = (op: string) => headerOps.push(op);
+      push(`BT /F2 15 Tf 0.08 g 1 0 0 1 ${MARGIN} ${(PAGE_H - MARGIN).toFixed(1)} Tm ${pdfString(truncate(this.header, CONTENT_W - 120, 15, true))} Tj ET`);
+      const period = truncate(this.period, 170, 9);
+      push(`BT /F1 9 Tf 0.35 g 1 0 0 1 ${(PAGE_W - MARGIN - textWidth(period, 9)).toFixed(1)} ${(PAGE_H - MARGIN).toFixed(1)} Tm ${pdfString(period)} Tj ET`);
+      push(`0.55 G 1 w ${MARGIN} ${(PAGE_H - MARGIN - 10).toFixed(1)} m ${PAGE_W - MARGIN} ${(PAGE_H - MARGIN - 10).toFixed(1)} l S`);
+      const footer = `${this.pageLabel} ${index + 1}/${total}`;
+      push(`BT /F1 8.5 Tf 0.45 g 1 0 0 1 ${(PAGE_W - MARGIN - textWidth(footer, 8.5)).toFixed(1)} ${(MARGIN - 16).toFixed(1)} Tm ${pdfString(footer)} Tj ET`);
+      const stream = [...headerOps, ...ops].join("\n");
+      add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentIds[index]} 0 R >>`);
+      add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    });
+    let pdf = "%PDF-1.4\n";
+    const offsets: number[] = [];
+    objects.forEach((body, i) => {
+      offsets.push(pdf.length);
+      pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const offset of offsets) pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+    pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return new Uint8Array([...pdf].map((c) => c.charCodeAt(0) & 0xff));
+  }
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const dateText = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+const isoDate = (iso: string) => dateText(new Date(iso));
+const isoTime = (iso: string) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+export function buildCashPdf(
+  data: NormalizedCashData,
+  start: Date,
+  endExclusive: Date,
+  boxName: string,
+  language: string,
+  labels: PdfLabels,
+): Uint8Array {
+  const money = (cents: number) => formatMoney(cents, language);
+  const inPeriod = (iso: string) => { const t = Date.parse(iso); return t >= start.getTime() && t < endExclusive.getTime(); };
+  const beforeEnd = (iso: string) => Date.parse(iso) < endExclusive.getTime();
+  const periodEnd = new Date(endExclusive.getTime() - 1);
+  const txs = data.transactions.filter((tx) => inPeriod(tx.createdAt));
+  const inCents = txs.filter((tx) => tx.type === "in").reduce((s, tx) => s + tx.amountCents, 0);
+  const outCents = txs.filter((tx) => tx.type === "out").reduce((s, tx) => s + tx.amountCents, 0);
+  const endData = {
+    ...data,
+    transactions: data.transactions.filter((tx) => beforeEnd(tx.createdAt)),
+    transfers: data.transfers.filter((tr) => beforeEnd(tr.createdAt)),
+    cardMovements: data.cardMovements.filter((m) => beforeEnd(m.createdAt)),
+    obligations: data.obligations.filter((o) => beforeEnd(o.createdAt)),
+    obligationMovements: data.obligationMovements.filter((m) => beforeEnd(m.createdAt)),
+    crossMovements: data.crossMovements.filter((m) => beforeEnd(m.createdAt)),
+  };
+  const summary = cashSummary(endData, periodEnd);
+  const doc = new PdfDoc(
+    `Cash Commit - ${boxName}`,
+    `${labels.period}: ${dateText(start)} - ${dateText(periodEnd)}`,
+    labels.page,
+  );
+
+  doc.heading(labels.title);
+  const summaryRows: [string, number][] = [
+    [labels.totalCash, summary.totalCents],
+    [labels.reserved, summary.reservedCents],
+    [labels.free, summary.freeCents],
+    [labels.monthIn, inCents],
+    [labels.monthOut, outCents],
+    [labels.balance, inCents - outCents],
+  ];
+  if (summary.investedCents !== 0) summaryRows.push([labels.invested, summary.investedCents]);
+  if (summary.heldCents > 0) summaryRows.push([labels.heldMoney, summary.heldCents]);
+  if (summary.debtCents > 0) summaryRows.push([labels.debts, summary.debtCents]);
+  if (summary.receivableCents > 0) summaryRows.push([labels.receivables, summary.receivableCents]);
+  if (summary.toReplaceCents > 0) summaryRows.push([labels.toReplace, summary.toReplaceCents]);
+  if (summary.futureCommittedCents > 0) summaryRows.push([labels.futureCommitted, summary.futureCommittedCents]);
+  summaryRows.forEach(([label, cents], i) => {
+    doc.row([
+      { text: label, width: CONTENT_W * 0.62, bold: i < 3 },
+      { text: money(cents), width: CONTENT_W * 0.38, right: true, bold: i < 3 },
+    ], 10.5);
+  });
+
+  doc.heading(labels.accounts);
+  for (const account of data.accounts) {
+    const balance = accountBalanceCents(account, endData.transactions, endData.transfers,
+      endData.cardMovements, endData.obligations, endData.obligationMovements,
+      endData.crossMovements, data.activeBoxId);
+    doc.row([
+      { text: labels.accountLabel(account.id), width: CONTENT_W * 0.62 },
+      { text: money(balance), width: CONTENT_W * 0.38, right: true },
+    ]);
+  }
+
+  // Grafico dos ultimos 6 meses ate o fim do periodo.
+  doc.heading(labels.chartTitle);
+  const series = monthlySeries(data.transactions, periodEnd, 6);
+  const chartMax = Math.max(1, ...series.flatMap((p) => [p.inCents, p.outCents]));
+  doc.ensure(118);
+  const chartTop = doc.y;
+  const chartH = 72;
+  const colW = CONTENT_W / series.length;
+  series.forEach((point, i) => {
+    const x = MARGIN + i * colW + colW / 2;
+    const inH = Math.round((point.inCents / chartMax) * chartH);
+    const outH = Math.round((point.outCents / chartMax) * chartH);
+    if (inH > 0) doc.rect(x - 16, chartTop - chartH, 13, inH, 0.42);
+    if (outH > 0) doc.rect(x + 3, chartTop - chartH, 13, outH, 0.78);
+    const label = labels.monthLabel(point.year, point.month);
+    doc.text(x - textWidth(label, 8.5) / 2, chartTop - chartH - 12, label, 8.5, false, 0.35);
+  });
+  doc.line(MARGIN, PAGE_W - MARGIN, chartTop - chartH, 0.6);
+  doc.y = chartTop - chartH - 30;
+  doc.text(MARGIN, doc.y, `# ${labels.monthIn}   o ${labels.monthOut}`, 8.5, false, 0.35);
+  doc.y -= 10;
+  for (const point of series) {
+    doc.row([
+      { text: `${labels.monthLabel(point.year, point.month)} ${point.year}`, width: CONTENT_W * 0.34 },
+      { text: `+ ${money(point.inCents)}`, width: CONTENT_W * 0.33, right: true },
+      { text: `- ${money(point.outCents)}`, width: CONTENT_W * 0.33, right: true },
+    ], 9);
+  }
+
+  // Categorias do periodo com porcentagem do gasto.
+  doc.heading(labels.byCategory);
+  const byCategory = new Map<string, { inCents: number; outCents: number }>();
+  for (const tx of txs) {
+    const row = byCategory.get(tx.category) ?? { inCents: 0, outCents: 0 };
+    if (tx.type === "in") row.inCents += tx.amountCents; else row.outCents += tx.amountCents;
+    byCategory.set(tx.category, row);
+  }
+  const categoryRows = [...byCategory.entries()]
+    .map(([category, v]) => ({ category, ...v, balanceCents: v.inCents - v.outCents }))
+    .sort((a, b) => b.outCents - a.outCents);
+  const shares = categorySpendShares(categoryRows);
+  if (!categoryRows.length) doc.row([{ text: "-", width: CONTENT_W }]);
+  for (const row of categoryRows) {
+    doc.row([
+      { text: labels.categoryLabel(row.category), width: CONTENT_W * 0.34 },
+      { text: `+ ${money(row.inCents)}`, width: CONTENT_W * 0.24, right: true },
+      { text: `- ${money(row.outCents)}`, width: CONTENT_W * 0.24, right: true },
+      { text: row.outCents > 0 ? `${shares.get(row.category) ?? 0}%` : "", width: CONTENT_W * 0.18, right: true, bold: true },
+    ], 9.5);
+    if (row.outCents > 0) {
+      doc.ensure(10);
+      doc.rect(MARGIN + 2, doc.y + 5, Math.max(2, (CONTENT_W - 4) * ((shares.get(row.category) ?? 0) / 100)), 3.5, 0.62);
+      doc.y -= 8;
+    }
+  }
+
+  if (data.creditCards.length) {
+    doc.heading(labels.creditCards);
+    for (const card of data.creditCards) {
+      const cs = creditCardSummary(endData, card, periodEnd);
+      doc.row([
+        { text: labels.cardLabel(card.id, card.name), width: CONTENT_W * 0.30, bold: true },
+        { text: `${labels.limit}: ${money(cs.totalLimitCents)}`, width: CONTENT_W * 0.24, right: true },
+        { text: `${labels.invoice}: ${money(cs.nextInvoiceCents)}`, width: CONTENT_W * 0.23, right: true },
+        { text: `${labels.available}: ${money(cs.availableCents)}`, width: CONTENT_W * 0.23, right: true },
+      ], 9);
+      if (cs.investedCents !== 0 || cs.reservedCents > 0 || cs.futureCommittedCents > 0) {
+        doc.row([{ text: [
+          cs.investedCents !== 0 ? `${labels.invested}: ${money(cs.investedCents)}` : "",
+          cs.reservedCents > 0 ? `${labels.reserved}: ${money(cs.reservedCents)}` : "",
+          cs.futureCommittedCents > 0 ? `${labels.futureCommitted}: ${money(cs.futureCommittedCents)}` : "",
+        ].filter(Boolean).join("  -  "), width: CONTENT_W }], 8.5);
+      }
+    }
+  }
+
+  if (data.obligations.length) {
+    doc.heading(labels.people);
+    for (const row of obligationSummaries(endData, periodEnd)) {
+      const ob = row.obligation;
+      const name = ob.counterpartyKind === "institution"
+        ? `${ob.person} (${labels.institution})` : ob.person;
+      doc.row([
+        { text: `${labels.obligationLabel(ob.kind, "create")} - ${name}`, width: CONTENT_W * 0.46 },
+        { text: row.settled ? labels.settled : money(row.balanceCents), width: CONTENT_W * 0.18, right: true, bold: true },
+        { text: ob.dueDate ? `${labels.dueDate}: ${ob.dueDate.split("-").reverse().join("/")}` : "", width: CONTENT_W * 0.24, right: true },
+        { text: ob.installments > 1 ? `${ob.installments}x` : "", width: CONTENT_W * 0.12, right: true },
+      ], 9.5);
+      if (row.toReplaceCents > 0) {
+        doc.row([{ text: `${labels.toReplace}: ${money(row.toReplaceCents)}`, width: CONTENT_W }], 8.5);
+      }
+    }
+  }
+
+  const crossInPeriod = data.crossMovements.filter((m) => inPeriod(m.createdAt) &&
+    (m.fromBoxId === data.activeBoxId || m.toBoxId === data.activeBoxId));
+  const crossLoans = data.crossMovements.filter((m) => m.kind === "loan" &&
+    (m.fromBoxId === data.activeBoxId || m.toBoxId === data.activeBoxId));
+  if (crossInPeriod.length || crossLoans.length) {
+    doc.heading(labels.boxes);
+    for (const loan of crossLoans) {
+      const outstanding = crossLoanOutstandingCents(endData.crossMovements, loan.id);
+      doc.row([
+        { text: `${labels.boxLoan}: ${labels.boxLabel(loan.fromBoxId, loan.fromBoxName)} -> ${labels.boxLabel(loan.toBoxId, loan.toBoxName)}`, width: CONTENT_W * 0.62 },
+        { text: outstanding > 0 ? money(outstanding) : labels.settled, width: CONTENT_W * 0.38, right: true, bold: true },
+      ], 9.5);
+    }
+  }
+
+  // Extrato do periodo, ordem cronologica.
+  doc.heading(labels.statement);
+  type Item = { createdAt: string; id: string; date: string; type: string; desc: string; detail: string; amount: string };
+  const items: Item[] = [];
+  const when = (iso: string, hasTime: boolean) => `${isoDate(iso)}${hasTime ? ` ${isoTime(iso)}` : ` ${labels.noTime}`}`;
+  for (const tx of txs) items.push({
+    createdAt: tx.createdAt, id: tx.id, date: when(tx.createdAt, tx.hasTime),
+    type: tx.type === "in" ? labels.monthIn : labels.monthOut,
+    desc: tx.description || labels.categoryLabel(tx.category),
+    detail: `${labels.categoryLabel(tx.category)} - ${labels.methodLabel(tx)} - ${labels.accountLabel(tx.accountId)}${tx.cardId ? ` - ${labels.cardLabel(tx.cardId, tx.cardName)}${tx.installments > 1 ? ` ${tx.installments}x` : ""}` : ""}`,
+    amount: `${tx.type === "in" ? "+" : "-"} ${money(tx.amountCents)}`,
+  });
+  for (const tr of data.transfers.filter((t) => inPeriod(t.createdAt))) items.push({
+    createdAt: tr.createdAt, id: tr.id, date: when(tr.createdAt, tr.hasTime),
+    type: labels.transfer, desc: tr.description || labels.transfer,
+    detail: `${labels.accountLabel(tr.fromAccountId)} -> ${labels.accountLabel(tr.toAccountId)}`,
+    amount: money(tr.amountCents),
+  });
+  for (const mv of data.cardMovements.filter((m) => inPeriod(m.createdAt))) items.push({
+    createdAt: mv.createdAt, id: mv.id, date: when(mv.createdAt, mv.hasTime),
+    type: mv.kind === "payment" ? labels.invoicePayment : mv.kind === "apply" ? labels.applyLimit : labels.redeemLimit,
+    desc: mv.description || labels.cardLabel(mv.cardId, mv.cardName),
+    detail: `${labels.cardLabel(mv.cardId, mv.cardName)} - ${labels.accountLabel(mv.accountId)}`,
+    amount: `${mv.kind === "redeem" ? "+" : "-"} ${money(mv.amountCents)}`,
+  });
+  const obligationById = new Map(data.obligations.map((o) => [o.id, o]));
+  const personName = (ob: { person: string; counterpartyKind?: string }) =>
+    ob.counterpartyKind === "institution" ? `${ob.person} (${labels.institution})` : ob.person;
+  for (const ob of data.obligations.filter((o) => inPeriod(o.createdAt))) items.push({
+    createdAt: ob.createdAt, id: ob.id, date: when(ob.createdAt, ob.hasTime),
+    type: labels.obligationLabel(ob.kind, "create"), desc: personName(ob),
+    detail: `${labels.accountLabel(ob.accountId)}${ob.dueDate ? ` - ${labels.dueDate}: ${ob.dueDate.split("-").reverse().join("/")}` : ""}${ob.installments > 1 ? ` - ${ob.installments}x` : ""}${ob.description ? ` - ${ob.description}` : ""}`,
+    amount: `${obligationPrincipalEffectCents(ob) >= 0 ? "+" : "-"} ${money(ob.principalCents)}`,
+  });
+  for (const om of data.obligationMovements.filter((m) => inPeriod(m.createdAt) && obligationById.has(m.obligationId))) {
+    const ob = obligationById.get(om.obligationId)!;
+    const effect = obligationMovementEffectCents(ob.kind, om);
+    items.push({
+      createdAt: om.createdAt, id: om.id, date: when(om.createdAt, om.hasTime),
+      type: labels.obligationLabel(ob.kind, om.kind), desc: personName(ob),
+      detail: `${labels.accountLabel(om.accountId)}${om.description ? ` - ${om.description}` : ""}`,
+      amount: om.kind === "replace" ? money(om.amountCents) : `${effect >= 0 ? "+" : "-"} ${money(om.amountCents)}`,
+    });
+  }
+  for (const cm of crossInPeriod) {
+    const outgoing = cm.fromBoxId === data.activeBoxId;
+    items.push({
+      createdAt: cm.createdAt, id: cm.id, date: when(cm.createdAt, cm.hasTime),
+      type: cm.kind === "transfer" ? labels.boxTransfer : cm.kind === "loan" ? labels.boxLoan : labels.boxLoanReturn,
+      desc: cm.description || `${labels.boxLabel(cm.fromBoxId, cm.fromBoxName)} -> ${labels.boxLabel(cm.toBoxId, cm.toBoxName)}`,
+      detail: `${labels.boxLabel(cm.fromBoxId, cm.fromBoxName)} -> ${labels.boxLabel(cm.toBoxId, cm.toBoxName)}`,
+      amount: `${outgoing ? "-" : "+"} ${money(cm.amountCents)}`,
+    });
+  }
+  items.sort((a, b) => a.createdAt === b.createdAt ? a.id.localeCompare(b.id) : a.createdAt.localeCompare(b.createdAt));
+  if (!items.length) doc.row([{ text: "-", width: CONTENT_W }]);
+  for (const item of items) {
+    doc.ensure(26);
+    doc.row([
+      { text: item.date, width: CONTENT_W * 0.20 },
+      { text: item.type, width: CONTENT_W * 0.25 },
+      { text: item.desc, width: CONTENT_W * 0.33 },
+      { text: item.amount, width: CONTENT_W * 0.22, right: true, bold: true },
+    ], 9);
+    doc.row([
+      { text: "", width: CONTENT_W * 0.20 },
+      { text: item.detail, width: CONTENT_W * 0.80 },
+    ], 8);
+  }
+  return doc.finish();
+}
+

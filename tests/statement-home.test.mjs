@@ -86,9 +86,9 @@ test("extrato acessivel e completo, com filtros", () => {
     assert.ok(statement.includes(kept), `sumiu do extrato: ${kept}`);
   }
   // Lancamento, transferencia e movimento de cartao (fatura/aplicacao).
-  assert.equal((statement.match(/<ActionIcon name="edit"/g) || []).length, 5); // tx, cartao, registro, movimento, transferencia
-  assert.equal((statement.match(/<ActionIcon name="trash"/g) || []).length, 4); // registro apaga na folha de edicao, com confirmacao
-  assert.equal((statement.match(/<ActionIcon name="history"/g) || []).length, 5);
+  assert.equal((statement.match(/<ActionIcon name="edit"/g) || []).length, 6); // tx, cartao, registro, movimento, entre caixas, transferencia
+  assert.equal((statement.match(/<ActionIcon name="trash"/g) || []).length, 5); // registro apaga na folha de edicao, com confirmacao
+  assert.equal((statement.match(/<ActionIcon name="history"/g) || []).length, 6);
   // Extrato nos 7 idiomas.
   const count = (i18n.match(/^\s+statement:/gm) || []).length;
   assert.equal(count, 7, `statement em ${count} idiomas`);

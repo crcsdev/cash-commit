@@ -89,7 +89,7 @@ test("filtro por dia no extrato, combinado e limpavel", () => {
   assert.match(index, /pickDayFilter\(event\.target\.value\)/);
   // Combina com mes/conta/forma/categoria na lista do extrato.
   assert.match(index, /localDateText\(new Date\(item\.createdAt\)\) === dayFilter/);
-  assert.match(index, /\[monthItems, monthCardMovements, monthPeopleItems, categoryFilter, dayFilter, typeFilter\]/);
+  assert.match(index, /\[monthItems, monthCardMovements, monthPeopleItems, monthCrossItems, categoryFilter, dayFilter, typeFilter\]/);
   // Escolher dia de outro mes navega o mes junto.
   assert.match(index, /if \(offset <= 0\) setMonthOffset\(offset\)/);
   // Limpar filtros volta tudo, inclusive o dia.

@@ -39,13 +39,28 @@ import {
   type ThemeColors,
   type WalletSummary,
 } from "stoic-kit";
-import { useI18n, type LanguagePreference } from "../lib/i18n";
+import { STRINGS, useI18n, type LanguagePreference } from "../lib/i18n";
 import { HTML_LANG } from "../lib/seo-head";
 import { loadCashData, saveCashData } from "../lib/storage";
 import {
   accountBalances,
+  addCrossMovement,
   addObligationMovement,
+  allBoxesSummary,
+  boxContentFor,
+  boxNameTaken,
+  boxSummaries,
+  buildCashPdf,
   buildPeriodExportCsv,
+  createBox,
+  crossLoanOutstandingCents,
+  deleteBox,
+  deleteCrossMovement,
+  editCrossMovement,
+  makeCrossMovement,
+  renameBox,
+  setBoxArchived,
+  switchBox,
   cardNameTaken,
   cashSummary,
   convertMethodToCreditCard,
@@ -111,7 +126,12 @@ import {
   transfersInMonth,
   walletNameTaken,
   type Account,
+  type CashBox,
   type CashData,
+  type CounterpartyKind,
+  type CrossBoxKind,
+  type CrossBoxMovement,
+  type DeletedBox,
   type Category,
   type CardMovement,
   type CardReserveMode,
@@ -129,8 +149,8 @@ import {
   type WalletId,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | "export" | "people" | "peopleMovement" | null;
-type EditingItem = { kind: "tx" | "transfer" | "cardmv" | "obligation" | "obmv"; id: string } | null;
+type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | "export" | "people" | "peopleMovement" | "boxes" | "cross" | null;
+type EditingItem = { kind: "tx" | "transfer" | "cardmv" | "obligation" | "obmv" | "cross"; id: string } | null;
 
 // Data/hora locais em texto AAAA-MM-DD e HH:MM (fuso do aparelho).
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -400,6 +420,10 @@ export default function Index() {
   const [cardMovements, setCardMovements] = useState<CardMovement[]>([]);
   const [obligations, setObligations] = useState<Obligation[]>([]);
   const [obligationMovements, setObligationMovements] = useState<ObligationMovement[]>([]);
+  const [boxesList, setBoxesList] = useState<CashBox[]>([]);
+  const [activeBoxId, setActiveBoxId] = useState<string>("box-main");
+  const [crossMovements, setCrossMovements] = useState<CrossBoxMovement[]>([]);
+  const [deletedBoxes, setDeletedBoxes] = useState<DeletedBox[]>([]);
   const [typeFilter, setTypeFilter] = useState<"all" | "tx" | "transfer" | "cardmv" | "people">("all");
   const [walletFilter, setWalletFilter] = useState<string | "all">("all");
   const [methodFilter, setMethodFilter] = useState<string | "all">("all");
@@ -611,6 +635,7 @@ export default function Index() {
   const [peopleKind, setPeopleKind] = useState<ObligationKind>("held");
   const [editingObligationId, setEditingObligationId] = useState<string | null>(null);
   const [personName, setPersonName] = useState("");
+  const [counterpartyKind, setCounterpartyKind] = useState<CounterpartyKind>("person");
   const [peopleAmount, setPeopleAmount] = useState("");
   const [peopleAccount, setPeopleAccount] = useState<string>(DEFAULT_WALLET_ID);
   const [peopleDue, setPeopleDue] = useState("");
@@ -633,6 +658,26 @@ export default function Index() {
   const [exportStart, setExportStart] = useState("");
   const [exportEnd, setExportEnd] = useState("");
   const [exportError, setExportError] = useState("");
+  // Caixas: criar/renomear/apagar e movimento entre caixas.
+  const [newBoxName, setNewBoxName] = useState("");
+  const [editingBoxId, setEditingBoxId] = useState<string | null>(null);
+  const [editingBoxName, setEditingBoxName] = useState("");
+  const [deletingBoxId, setDeletingBoxId] = useState<string | null>(null);
+  const [boxError, setBoxError] = useState("");
+  const [crossKind, setCrossKind] = useState<CrossBoxKind>("transfer");
+  const [crossEditingId, setCrossEditingId] = useState<string | null>(null);
+  const [crossLoanId, setCrossLoanId] = useState<string | null>(null);
+  const [crossFromBox, setCrossFromBox] = useState<string>("box-main");
+  const [crossToBox, setCrossToBox] = useState<string>("");
+  const [crossFromAccount, setCrossFromAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [crossToAccount, setCrossToAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [crossAmount, setCrossAmount] = useState("");
+  const [crossDescription, setCrossDescription] = useState("");
+  const [crossDue, setCrossDue] = useState("");
+  const [crossInstallments, setCrossInstallments] = useState("1");
+  const [crossDate, setCrossDate] = useState(() => localDateText(new Date()));
+  const [crossTime, setCrossTime] = useState(() => localTimeText(new Date()));
+  const [crossError, setCrossError] = useState("");
   const [resetText, setResetText] = useState("");
   const [resetAck, setResetAck] = useState(false);
   const [resetDone, setResetDone] = useState(false);
@@ -661,6 +706,14 @@ export default function Index() {
   obligationMovementsRef.current = obligationMovements;
   const resetAtRef = useRef<string | null>(null);
   resetAtRef.current = resetAt;
+  const boxesRef = useRef<CashBox[]>([]);
+  boxesRef.current = boxesList;
+  const activeBoxRef = useRef<string>("box-main");
+  activeBoxRef.current = activeBoxId;
+  const crossRef = useRef<CrossBoxMovement[]>([]);
+  crossRef.current = crossMovements;
+  const deletedBoxesRef = useRef<DeletedBox[]>([]);
+  deletedBoxesRef.current = deletedBoxes;
 
   // Sync JSON (stoic.save/load): getData le do AsyncStorage na hora de
   // subir, entao o flush tardio (debounce, voltar ao app, logar)
@@ -683,13 +736,22 @@ export default function Index() {
       setCardMovements(saved.cardMovements);
       setObligations(saved.obligations);
       setObligationMovements(saved.obligationMovements);
+      setBoxesList(saved.boxes);
+      setActiveBoxId(saved.activeBoxId);
+      setCrossMovements(saved.crossMovements);
+      setDeletedBoxes(saved.deletedBoxes);
       setLoaded(true);
     });
   }, []);
 
   const applyData = useCallback(
     (next: Required<CashData>, sync = true) => {
-      const clean = sanitizeCashData(next);
+      const stamped = {
+        ...next,
+        boxes: (next.boxes ?? []).map((b) => b.id === next.activeBoxId
+          ? { ...b, updatedAt: new Date().toISOString() } : b),
+      };
+      const clean = sanitizeCashData(stamped);
       setTransactions(clean.transactions);
       setCategoriesList(clean.categories);
       setWalletsList(clean.accounts);
@@ -700,6 +762,10 @@ export default function Index() {
       setCardMovements(clean.cardMovements);
       setObligations(clean.obligations);
       setObligationMovements(clean.obligationMovements);
+      setBoxesList(clean.boxes);
+      setActiveBoxId(clean.activeBoxId);
+      setCrossMovements(clean.crossMovements);
+      setDeletedBoxes(clean.deletedBoxes);
       void saveCashData(clean);
       if (sync) {
         void stoicData.save(clean).catch(() => {});
@@ -726,6 +792,10 @@ export default function Index() {
           obligations: obligationsRef.current,
           obligationMovements: obligationMovementsRef.current,
           resetAt: resetAtRef.current,
+          boxes: boxesRef.current,
+          activeBoxId: activeBoxRef.current,
+          crossMovements: crossRef.current,
+          deletedBoxes: deletedBoxesRef.current,
         },
         sync,
       );
@@ -750,18 +820,18 @@ export default function Index() {
     [filteredTransactions, selectedMonth],
   );
   const balances = useMemo(
-    () => accountBalances({ accounts: walletsList, transactions, transfers, cardMovements, obligations, obligationMovements }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
-    [walletsList, transactions, transfers, cardMovements, obligations, obligationMovements],
+    () => accountBalances({ accounts: walletsList, transactions, transfers, cardMovements, obligations, obligationMovements, crossMovements, activeBoxId }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
+    [walletsList, transactions, transfers, cardMovements, obligations, obligationMovements, crossMovements, activeBoxId],
   );
   const currentBalance = useMemo(
     () => walletFilter === "all"
-      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements, obligations, obligationMovements })
+      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements, obligations, obligationMovements, crossMovements, activeBoxId })
       : balances.find((row) => row.wallet.id === walletFilter)?.balanceCents ?? 0,
-    [walletFilter, walletsList, transactions, transfers, balances, cardsList, cardMovements, obligations, obligationMovements],
+    [walletFilter, walletsList, transactions, transfers, balances, cardsList, cardMovements, obligations, obligationMovements, crossMovements, activeBoxId],
   );
   const cash = useMemo(
-    () => cashSummary({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements, obligations, obligationMovements }),
-    [walletsList, transactions, transfers, cardsList, cardMovements, obligations, obligationMovements],
+    () => cashSummary({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements, obligations, obligationMovements, crossMovements, activeBoxId }),
+    [walletsList, transactions, transfers, cardsList, cardMovements, obligations, obligationMovements, crossMovements, activeBoxId],
   );
   const cardSummaries = useMemo(
     () => cardsList.map((card) => creditCardSummary({ transactions, cardMovements }, card)),
@@ -827,15 +897,28 @@ export default function Index() {
         .map((om) => ({ kind: "obmv" as const, createdAt: om.createdAt, id: om.id, om, ob: byId.get(om.obligationId) as Obligation })),
     ];
   }, [obligations, obligationMovements, selectedMonth, walletFilter, methodFilter]);
+  const monthCrossItems = useMemo(() => {
+    if (methodFilter !== "all") return [];
+    const inMonth = (iso: string) => { const d = new Date(iso); return d.getFullYear() === selectedMonth.getFullYear() && d.getMonth() === selectedMonth.getMonth(); };
+    return crossMovements
+      .filter((cm) => inMonth(cm.createdAt) && (cm.fromBoxId === activeBoxId || cm.toBoxId === activeBoxId))
+      .filter((cm) => walletFilter === "all" ||
+        (cm.fromBoxId === activeBoxId && cm.fromAccountId === walletFilter) ||
+        (cm.toBoxId === activeBoxId && cm.toAccountId === walletFilter))
+      .map((cm) => ({ kind: "cross" as const, createdAt: cm.createdAt, id: cm.id, cm }));
+  }, [crossMovements, selectedMonth, walletFilter, methodFilter, activeBoxId]);
   const statementItems = useMemo(
     () => {
       const all = [
         ...monthItems,
         ...monthCardMovements.map((mv) => ({ kind: "cardmv" as const, createdAt: mv.createdAt, id: mv.id, mv })),
         ...monthPeopleItems,
+        ...monthCrossItems,
       ].sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt));
       const byType = typeFilter === "all" ? all : all.filter((item) =>
-        typeFilter === "people" ? item.kind === "obligation" || item.kind === "obmv" : item.kind === typeFilter);
+        typeFilter === "people" ? item.kind === "obligation" || item.kind === "obmv"
+        : typeFilter === "transfer" ? item.kind === "transfer" || item.kind === "cross"
+        : item.kind === typeFilter);
       const byCategory = categoryFilter === "all" ? byType : byType.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter);
       // Filtro por dia combinado com mes/conta/forma/categoria/tipo:
       // so o dia escolhido, no fuso do aparelho.
@@ -843,7 +926,7 @@ export default function Index() {
         ? byCategory.filter((item) => localDateText(new Date(item.createdAt)) === dayFilter)
         : byCategory;
     },
-    [monthItems, monthCardMovements, monthPeopleItems, categoryFilter, dayFilter, typeFilter],
+    [monthItems, monthCardMovements, monthPeopleItems, monthCrossItems, categoryFilter, dayFilter, typeFilter],
   );
   const activeWallets = walletsList.filter((w) => !w.archived);
   const activeMethods = methodsList.filter((m) => !m.archived && activeWallets.some((a) => a.id === m.accountId));
@@ -922,6 +1005,17 @@ export default function Index() {
     },
     [cardsList],
   );
+  const boxLabel = useCallback(
+    (item: CashBox | string | null, snapshot?: string | null): string => {
+      if (snapshot) return snapshot;
+      const found = typeof item === "string" ? boxesList.find((b) => b.id === item) : item;
+      if (found?.name) return found.name;
+      const id = found?.id ?? (item as string | null);
+      return id === "box-main" ? t.mainBox : (id ?? "");
+    },
+    [boxesList, t],
+  );
+  const activeBox = boxesList.find((b) => b.id === activeBoxId) ?? boxesList[0];
   const obligationKindLabel = useCallback((kind: ObligationKind): string =>
     kind === "held" ? t.heldMoney : kind === "debt" ? t.debts : t.receivables, [t]);
   const obligationActionLabel = useCallback((kind: ObligationKind, action: "create" | ObligationMovementKind): string => {
@@ -944,6 +1038,10 @@ export default function Index() {
     obligations: obligationsRef.current,
     obligationMovements: obligationMovementsRef.current,
     resetAt: resetAtRef.current,
+    boxes: boxesRef.current,
+    activeBoxId: activeBoxRef.current,
+    crossMovements: crossRef.current,
+    deletedBoxes: deletedBoxesRef.current,
   });
 
   const handleCreateCategory = () => {
@@ -1199,6 +1297,110 @@ export default function Index() {
     applyData(deleteCreditCard(currentData(), deletingCardId, card ? cardLabel(card) : deletingCardId));
     setDeletingCardId(null); setEditingCardId(null); setWalletFormError("");
   };
+
+  // ── Caixas ──
+  const resetBoxFilters = () => {
+    setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all");
+    setTypeFilter("all"); setDayFilter(""); setScreen("home");
+  };
+  const handleSwitchBox = (boxId: string) => {
+    if (boxId === activeBoxRef.current) { setModal(null); return; }
+    applyData(switchBox(currentData(), boxId));
+    resetBoxFilters();
+    setModal(null);
+  };
+  const handleCreateBox = () => {
+    const name = newBoxName.trim();
+    if (!name) return setBoxError(t.invalidBox);
+    if (boxNameTaken(boxesRef.current, name, undefined, boxLabel)) return setBoxError(t.boxExists);
+    applyData(createBox(currentData(), name));
+    resetBoxFilters();
+    setNewBoxName(""); setBoxError(""); setModal(null);
+  };
+  const handleRenameBox = (boxId: string) => {
+    const name = editingBoxName.trim();
+    if (!name) return setBoxError(t.invalidBox);
+    if (boxNameTaken(boxesRef.current, name, boxId, boxLabel)) return setBoxError(t.boxExists);
+    applyData(renameBox(currentData(), boxId, name));
+    setEditingBoxId(null); setBoxError("");
+  };
+  const handleArchiveBox = (box: CashBox) => {
+    applyData(setBoxArchived(currentData(), box.id, !box.archived));
+    if (!box.archived && box.id === activeBoxRef.current) resetBoxFilters();
+  };
+  const handleDeleteBox = () => {
+    if (!deletingBoxId) return;
+    applyData(deleteBox(currentData(), deletingBoxId));
+    resetBoxFilters();
+    setDeletingBoxId(null); setEditingBoxId(null);
+  };
+  const boxAccounts = (boxId: string) => boxContentFor(currentData(), boxId).accounts;
+  const boxAccountLabel = (boxId: string, accountId: string, snapshot?: string | null) => {
+    if (snapshot) return snapshot;
+    const account = boxAccounts(boxId).find((a) => a.id === accountId);
+    if (account?.name) return account.name;
+    return isBuiltinWalletId(accountId) ? t.wallets[accountId] : accountId;
+  };
+  const openCross = (kind: CrossBoxKind, loan?: CrossBoxMovement) => {
+    const now = new Date();
+    const others = boxesRef.current.filter((b) => b.id !== activeBoxRef.current && !b.archived);
+    setCrossKind(kind); setCrossEditingId(null);
+    setCrossLoanId(loan?.id ?? null);
+    if (kind === "loanReturn" && loan) {
+      setCrossFromBox(loan.toBoxId); setCrossToBox(loan.fromBoxId);
+      setCrossFromAccount(loan.toAccountId); setCrossToAccount(loan.fromAccountId);
+      setCrossAmount((crossLoanOutstandingCents(crossRef.current, loan.id) / 100).toFixed(2));
+    } else {
+      setCrossFromBox(activeBoxRef.current);
+      setCrossToBox(others[0]?.id ?? "");
+      setCrossFromAccount(activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
+      setCrossToAccount(others[0] ? (boxAccounts(others[0].id).find((a) => !a.archived)?.id ?? DEFAULT_WALLET_ID) : DEFAULT_WALLET_ID);
+      setCrossAmount("");
+    }
+    setCrossDescription(""); setCrossDue(""); setCrossInstallments("1"); setCrossError("");
+    setCrossDate(localDateText(now)); setCrossTime(localTimeText(now));
+    setModal("cross");
+  };
+  const openEditCross = (cm: CrossBoxMovement) => {
+    setCrossKind(cm.kind); setCrossEditingId(cm.id); setCrossLoanId(cm.loanId);
+    setCrossFromBox(cm.fromBoxId); setCrossToBox(cm.toBoxId);
+    setCrossFromAccount(cm.fromAccountId); setCrossToAccount(cm.toAccountId);
+    setCrossAmount((cm.amountCents / 100).toFixed(2));
+    setCrossDescription(cm.description); setCrossDue(cm.dueDate ?? "");
+    setCrossInstallments(String(cm.installments)); setCrossError("");
+    const when = new Date(cm.createdAt);
+    setCrossDate(localDateText(when)); setCrossTime(cm.hasTime ? localTimeText(when) : "");
+    setModal("cross");
+  };
+  const handleSaveCross = () => {
+    const amountCents = parseAmountToCents(crossAmount);
+    if (amountCents === null) return setCrossError(t.invalidAmount);
+    if (!crossFromBox || !crossToBox || crossFromBox === crossToBox) return setCrossError(t.invalidBox);
+    const when = parseDateTimeText(crossDate, crossTime);
+    if (!when) return setCrossError(t.invalidDate);
+    if (crossDue && !parseDateTimeText(crossDue, "")) return setCrossError(t.invalidDate);
+    const installments = Math.max(1, Math.min(48, Math.round(Number(crossInstallments) || 1)));
+    const fields = {
+      fromBoxId: crossFromBox, fromBoxName: boxLabel(crossFromBox),
+      fromAccountId: crossFromAccount, fromAccountName: boxAccountLabel(crossFromBox, crossFromAccount),
+      toBoxId: crossToBox, toBoxName: boxLabel(crossToBox),
+      toAccountId: crossToAccount, toAccountName: boxAccountLabel(crossToBox, crossToAccount),
+      amountCents, description: crossDescription,
+      dueDate: crossKind === "loan" ? (crossDue || null) : null,
+      installments: crossKind === "loan" ? installments : 1,
+    };
+    const dataNow = currentData();
+    const next = crossEditingId
+      ? editCrossMovement(dataNow, crossEditingId, { ...fields, createdAt: when.iso, hasTime: when.hasTime })
+      : addCrossMovement(dataNow, makeCrossMovement({ kind: crossKind, loanId: crossLoanId, ...fields, now: new Date(when.iso), hasTime: when.hasTime }));
+    if (next === dataNow) return setCrossError(t.invalidObligationAmount);
+    applyData(next);
+    setCrossError(""); setModal(crossEditingId ? null : "boxes");
+  };
+  const handleDeleteCross = (id: string) => {
+    applyData(deleteCrossMovement(currentData(), id));
+    setCrossEditingId(null); setModal(null);
+  };
   // Baixar no web, compartilhar no nativo. O arquivo e gerado no
   // aparelho; nada e enviado para fora alem dele.
   const shareTextFile = async (name: string, content: string, mimeType: string) => {
@@ -1215,6 +1417,35 @@ export default function Index() {
       const file = new FileSystem.File(FileSystem.Paths.cache, name);
       file.create({ overwrite: true });
       file.write(content);
+      await Sharing.shareAsync(file.uri, { mimeType });
+    } catch { /* sem compartilhamento neste aparelho */ }
+  };
+  const shareBinaryFile = async (name: string, bytes: Uint8Array, mimeType: string) => {
+    if (Platform.OS === "web" && typeof document !== "undefined") {
+      const blob = new Blob([bytes as BlobPart], { type: mimeType });
+      const nav = navigator as Navigator & {
+        canShare?: (data: { files: File[] }) => boolean;
+        share?: (data: { files: File[]; title: string }) => Promise<void>;
+      };
+      try {
+        const file = new File([blob], name, { type: mimeType });
+        if (nav.canShare?.({ files: [file] }) && nav.share) {
+          await nav.share({ files: [file], title: name });
+          return;
+        }
+      } catch { /* cai para baixar */ }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    try {
+      const FileSystem = await import("expo-file-system");
+      const Sharing = await import("expo-sharing");
+      const file = new FileSystem.File(FileSystem.Paths.cache, name);
+      file.create({ overwrite: true });
+      file.write(bytes);
       await Sharing.shareAsync(file.uri, { mimeType });
     } catch { /* sem compartilhamento neste aparelho */ }
   };
@@ -1253,7 +1484,10 @@ export default function Index() {
       available: t.availableLimit, invoice: t.currentInvoice,
       people: t.peopleMoney, heldMoney: t.heldMoney, debts: t.debts,
       receivables: t.receivables, toReplace: t.toReplace, person: t.person,
-      dueDate: t.dueDate,
+      dueDate: t.dueDate, institution: t.institution, boxes: t.boxes,
+      boxTransfer: t.transferBetweenBoxes, boxLoan: t.loanBetweenBoxes,
+      boxLoanReturn: t.returnBoxLoan,
+      boxLabel: (id, snapshot) => boxLabel(id, snapshot),
       obligationLabel: (kind, action) => obligationActionLabel(kind, action),
       cardLabel: (id, snapshot) => cardLabel(id, snapshot),
       categoryLabel: (id) => categoryLabel(id),
@@ -1263,6 +1497,53 @@ export default function Index() {
     await shareTextFile(
       `cash-commit-${exportStart}_${exportEnd}.csv`, csv, "text/csv;charset=utf-8",
     );
+  };
+  const handleExportPdf = async () => {
+    const startParsed = parseDateTimeText(exportStart, "");
+    const endParsed = parseDateTimeText(exportEnd, "");
+    if (!startParsed || !endParsed) return setExportError(t.invalidPeriod);
+    const start = new Date(startParsed.iso);
+    start.setHours(0, 0, 0, 0);
+    const endExclusive = new Date(endParsed.iso);
+    endExclusive.setHours(0, 0, 0, 0);
+    endExclusive.setDate(endExclusive.getDate() + 1);
+    if (endExclusive <= start) return setExportError(t.invalidPeriod);
+    setExportError("");
+    // Fonte do PDF (Helvetica WinAnsi) nao tem glifos japoneses nem
+    // hebraicos: nesses idiomas os rotulos do PDF vao em ingles,
+    // numeros e nomes latinos iguais. A tela segue no idioma.
+    const pdfEnglish = language === "ja" || language === "he";
+    const pt = pdfEnglish ? STRINGS.en : t;
+    const bytes = buildCashPdf(currentData(), start, endExclusive, pdfEnglish && activeBoxRef.current === "box-main" && !boxesList.find((b) => b.id === "box-main")?.name ? STRINGS.en.mainBox : boxLabel(activeBoxRef.current), pdfEnglish ? "en" : language, {
+      title: pt.exportCash, period: pt.exportCash, monthIn: pt.monthIn, monthOut: pt.monthOut,
+      balance: pt.monthBalance, totalCash: pt.totalCash, reserved: pt.reservedCash,
+      free: pt.freeCash, invested: pt.investedLimit, heldMoney: pt.heldMoney,
+      debts: pt.debts, receivables: pt.receivables, toReplace: pt.toReplace,
+      accounts: pt.accounts, account: pt.account, chartTitle: pt.chartTitle,
+      byCategory: pt.byCategory, category: pt.category, spent: pt.spent, percent: pt.percent,
+      creditCards: pt.creditCards, limit: pt.totalLimit, available: pt.availableLimit,
+      invoice: pt.currentInvoice, people: pt.peopleMoney, person: pt.person,
+      institution: pt.institution, dueDate: pt.dueDate, settled: pt.settledLabel,
+      statement: pt.statement, date: pt.date, type: pt.typeIn, description: pt.description,
+      method: pt.wallet, amount: pt.amount, noTime: pt.noTime, transfer: pt.transfer,
+      boxes: pt.boxes, boxTransfer: pt.transferBetweenBoxes, boxLoan: pt.loanBetweenBoxes,
+      boxLoanReturn: pt.returnBoxLoan, page: "PDF", futureCommitted: pt.futureCommitted,
+      invoicePayment: pt.invoicePayment, applyLimit: pt.applyLimit, redeemLimit: pt.redeemLimit,
+      categoryLabel: (id) => pdfEnglish && isBuiltinCategoryId(id) && !categoriesList.find((c) => c.id === id)?.name ? STRINGS.en.categories[id] : categoryLabel(id),
+      accountLabel: (id) => pdfEnglish && isBuiltinWalletId(id) && !walletsList.find((w) => w.id === id)?.name ? STRINGS.en.wallets[id] : walletLabel(id),
+      methodLabel: (tx) => pdfEnglish && !tx.methodName && tx.methodId && isBuiltinWalletId(tx.methodId) && !methodsList.find((m) => m.id === tx.methodId)?.name ? STRINGS.en.wallets[tx.methodId] : methodLabel(tx.methodId, tx.methodName),
+      cardLabel: (id, snapshot) => cardLabel(id, snapshot),
+      boxLabel: (id, snapshot) => pdfEnglish && !snapshot && id === "box-main" && !boxesList.find((b) => b.id === id)?.name ? STRINGS.en.mainBox : boxLabel(id, snapshot),
+      obligationLabel: (kind, action) => pdfEnglish
+        ? (action === "create" ? (kind === "held" ? STRINGS.en.holdForSomeone : kind === "debt" ? STRINGS.en.borrowMoney : STRINGS.en.lendMoney)
+          : action === "spend" ? STRINGS.en.spendHeld
+          : action === "replace" ? STRINGS.en.replaceHeld
+          : action === "increase" ? (kind === "held" ? STRINGS.en.receiveMoreHeld : kind === "debt" ? STRINGS.en.borrowMore : STRINGS.en.lendMore)
+          : (kind === "held" ? STRINGS.en.returnHeld : kind === "debt" ? STRINGS.en.payDebt : STRINGS.en.receiveBack))
+        : obligationActionLabel(kind, action),
+      monthLabel: (year, month) => pdfEnglish ? ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][month] : shortMonth(year, month),
+    });
+    await shareBinaryFile(`cash-commit-${exportStart}_${exportEnd}.pdf`, bytes, "application/pdf");
   };
   const handleReset = async () => {
     if (resetText.trim().toUpperCase() !== "RESET" || !resetAck) return;
@@ -1475,6 +1756,7 @@ export default function Index() {
   const openNewObligation = (kind: ObligationKind) => {
     const now = new Date();
     setPeopleKind(kind); setEditingObligationId(null); setPersonName("");
+    setCounterpartyKind("person");
     setPeopleAmount(""); setPeopleDescription(""); setPeopleDue("");
     setPeopleInstallments("1"); setPeopleError(""); setConfirmDeleteObligation(false);
     setPeopleAccount(activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
@@ -1483,6 +1765,7 @@ export default function Index() {
   };
   const openEditObligation = (ob: Obligation) => {
     setPeopleKind(ob.kind); setEditingObligationId(ob.id); setPersonName(ob.person);
+    setCounterpartyKind(ob.counterpartyKind ?? "person");
     setPeopleAmount((ob.principalCents / 100).toFixed(2));
     setPeopleDescription(ob.description); setPeopleDue(ob.dueDate ?? "");
     setPeopleInstallments(String(ob.installments)); setPeopleError("");
@@ -1503,7 +1786,7 @@ export default function Index() {
       const original = obligationsRef.current.find((ob) => ob.id === editingObligationId);
       const dataNow = currentData();
       const next = editObligation(dataNow, editingObligationId, {
-        person: personName, principalCents: amountCents, accountId: peopleAccount,
+        person: personName, counterpartyKind, principalCents: amountCents, accountId: peopleAccount,
         accountName: walletLabel(peopleAccount), description: peopleDescription,
         dueDate: peopleDue || null, installments, createdAt: when.iso, hasTime: when.hasTime,
       }, new Date(), original ? walletLabel(original.accountId) : null);
@@ -1513,7 +1796,7 @@ export default function Index() {
       }
       applyData(next);
     } else {
-      const ob = makeObligation({ kind: peopleKind, person: personName, principalCents: amountCents,
+      const ob = makeObligation({ kind: peopleKind, person: personName, counterpartyKind, principalCents: amountCents,
         accountId: peopleAccount, description: peopleDescription, dueDate: peopleDue || null,
         installments, now: new Date(when.iso), hasTime: when.hasTime });
       applyData({ ...currentData(), obligations: [ob, ...obligationsRef.current] });
@@ -1703,6 +1986,7 @@ export default function Index() {
   const obligationRevisionLines = (revision: Obligation["revisions"][number]): string[] => {
     const { before, after } = revision; const lines: string[] = [];
     if (before.person !== after.person) lines.push(`${t.person}: ${before.person} → ${after.person}`);
+    if (before.counterpartyKind !== after.counterpartyKind) lines.push(`${t.personOrInstitution}: ${before.counterpartyKind === "institution" ? t.institution : t.personKind} → ${after.counterpartyKind === "institution" ? t.institution : t.personKind}`);
     if (before.principalCents !== after.principalCents) lines.push(`${t.amount}: ${formatMoney(before.principalCents, language)} → ${formatMoney(after.principalCents, language)}`);
     if (before.accountId !== after.accountId) lines.push(`${t.account}: ${before.accountName ?? walletLabel(before.accountId)} → ${after.accountName ?? walletLabel(after.accountId)}`);
     if (before.dueDate !== after.dueDate) lines.push(`${t.dueDate}: ${before.dueDate ?? "—"} → ${after.dueDate ?? "—"}`);
@@ -1720,6 +2004,17 @@ export default function Index() {
     if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime) lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
     return lines;
   };
+  const crossRevisionLines = (revision: CrossBoxMovement["revisions"][number]): string[] => {
+    const { before, after } = revision; const lines: string[] = [];
+    if (before.amountCents !== after.amountCents) lines.push(`${t.amount}: ${formatMoney(before.amountCents, language)} → ${formatMoney(after.amountCents, language)}`);
+    if (before.fromBoxId !== after.fromBoxId || before.toBoxId !== after.toBoxId)
+      lines.push(`${t.boxes}: ${boxLabel(before.fromBoxId, before.fromBoxName)} → ${boxLabel(before.toBoxId, before.toBoxName)} · ${boxLabel(after.fromBoxId, after.fromBoxName)} → ${boxLabel(after.toBoxId, after.toBoxName)}`);
+    if (before.description !== after.description) lines.push(`${t.description}: ${before.description || "—"} → ${after.description || "—"}`);
+    if (before.dueDate !== after.dueDate) lines.push(`${t.dueDate}: ${before.dueDate ?? "—"} → ${after.dueDate ?? "—"}`);
+    if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime) lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
+    return lines;
+  };
+  const historyCross = historyItem?.kind === "cross" ? crossMovements.find((cm) => cm.id === historyItem.id) : undefined;
   const historyObligation = historyItem?.kind === "obligation" ? obligations.find((ob) => ob.id === historyItem.id) : undefined;
   const historyObligationMovement = historyItem?.kind === "obmv" ? obligationMovements.find((mv) => mv.id === historyItem.id) : undefined;
   const historyCardMovement = historyItem?.kind === "cardmv" ? cardMovements.find((mv) => mv.id === historyItem.id) : undefined;
@@ -1785,7 +2080,17 @@ export default function Index() {
         <View style={styles.header}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.h1}>Cash Commit</Text>
-            <Text style={styles.subtitle}>{t.subtitle}</Text>
+            <FeedbackPressable
+              onPress={() => { setBoxError(""); setDeletingBoxId(null); setModal("boxes"); }}
+              style={styles.boxSelector}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.activeBox}: ${activeBox ? boxLabel(activeBox) : t.mainBox}. ${t.boxes}`}
+            >
+              <Text style={styles.boxSelectorText} numberOfLines={1}>
+                {activeBox ? boxLabel(activeBox) : t.mainBox}
+              </Text>
+              <ActionIcon name="chevronDown" color={colors.text} size={16} />
+            </FeedbackPressable>
           </View>
           <FeedbackPressable
             onPress={() => {
@@ -1942,7 +2247,7 @@ export default function Index() {
             return (
               <View key={ob.id} style={styles.categoryRow}>
                 <View style={styles.categoryHeader}>
-                  <Text style={styles.txDescription}>{ob.person} · {obligationKindLabel(ob.kind)}</Text>
+                  <Text style={styles.txDescription}>{ob.person}{ob.counterpartyKind === "institution" ? ` (${t.institution})` : ""} · {obligationKindLabel(ob.kind)}</Text>
                   <Text style={styles.txAmount}>{row.settled ? t.settledLabel : formatMoney(row.balanceCents, language)}</Text>
                 </View>
                 <Text style={[styles.txMeta, row.overdue && styles.overdueText]}>
@@ -2426,7 +2731,7 @@ export default function Index() {
             <View key={item.id} style={styles.txRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.txDescription}>
-                  {obligationActionLabel(item.ob.kind, "create")} · {item.ob.person}
+                  {obligationActionLabel(item.ob.kind, "create")} · {item.ob.person}{item.ob.counterpartyKind === "institution" ? ` (${t.institution})` : ""}
                 </Text>
                 <Text style={styles.txMeta}>
                   {obligationKindLabel(item.ob.kind)} · {walletLabel(item.ob.accountId)} · {formatWhen(item.ob.createdAt, item.ob.hasTime)}
@@ -2448,7 +2753,7 @@ export default function Index() {
             <View key={item.id} style={styles.txRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.txDescription}>
-                  {obligationActionLabel(item.ob.kind, item.om.kind)} · {item.ob.person}
+                  {obligationActionLabel(item.ob.kind, item.om.kind)} · {item.ob.person}{item.ob.counterpartyKind === "institution" ? ` (${t.institution})` : ""}
                 </Text>
                 <Text style={styles.txMeta}>
                   {obligationKindLabel(item.ob.kind)} · {walletLabel(item.om.accountId)} · {formatWhen(item.om.createdAt, item.om.hasTime)}
@@ -2463,6 +2768,28 @@ export default function Index() {
                   <FeedbackPressable onPress={() => openEditObligationMovement(item.om)} style={styles.iconBtnSmall} accessibilityLabel={t.edit}><ActionIcon name="edit" color={colors.text} size={18} /></FeedbackPressable>
                   {item.om.revisions.length > 0 ? <FeedbackPressable onPress={() => { setHistoryItem({ kind: "obmv", id: item.om.id }); setModal("history"); }} style={styles.iconBtnSmall} accessibilityLabel={t.history}><ActionIcon name="history" color={colors.text} size={18} /></FeedbackPressable> : null}
                   <FeedbackPressable onPress={() => handleDeleteObligationMovement(item.om.id)} style={styles.iconBtnSmall} accessibilityLabel={t.delete}><ActionIcon name="trash" color={colors.text} size={18} /></FeedbackPressable>
+                </View>
+              </View>
+            </View>
+          ) : item.kind === "cross" ? (
+            <View key={item.id} style={styles.txRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.txDescription}>
+                  {item.cm.description || (item.cm.kind === "transfer" ? t.transferBetweenBoxes : item.cm.kind === "loan" ? t.loanBetweenBoxes : t.returnBoxLoan)}
+                </Text>
+                <Text style={styles.txMeta}>
+                  {boxLabel(item.cm.fromBoxId, item.cm.fromBoxName)} → {boxLabel(item.cm.toBoxId, item.cm.toBoxName)} · {formatWhen(item.cm.createdAt, item.cm.hasTime)}
+                  {item.cm.dueDate ? ` · ${t.dueDate} ${item.cm.dueDate.split("-").reverse().join("/")}` : ""}
+                  {item.cm.installments > 1 ? ` · ${item.cm.installments}x` : ""}
+                  {item.cm.revisions.length > 0 ? ` · ${t.edited}` : ""}
+                </Text>
+              </View>
+              <View style={styles.txSide}>
+                <Text style={styles.txAmount}>{item.cm.fromBoxId === activeBoxId ? "−" : "+"} {formatMoney(item.cm.amountCents, language)}</Text>
+                <View style={styles.txActions}>
+                  <FeedbackPressable onPress={() => openEditCross(item.cm)} style={styles.iconBtnSmall} accessibilityLabel={t.edit}><ActionIcon name="edit" color={colors.text} size={18} /></FeedbackPressable>
+                  {item.cm.revisions.length > 0 ? <FeedbackPressable onPress={() => { setHistoryItem({ kind: "cross", id: item.cm.id }); setModal("history"); }} style={styles.iconBtnSmall} accessibilityLabel={t.history}><ActionIcon name="history" color={colors.text} size={18} /></FeedbackPressable> : null}
+                  <FeedbackPressable onPress={() => handleDeleteCross(item.cm.id)} style={styles.iconBtnSmall} accessibilityLabel={t.delete}><ActionIcon name="trash" color={colors.text} size={18} /></FeedbackPressable>
                 </View>
               </View>
             </View>
@@ -2860,8 +3187,18 @@ export default function Index() {
                 </FeedbackPressable>
               ))}
             </View>
-            <Text style={styles.label}>{t.person}</Text>
-            <TextInput style={styles.input} value={personName} onChangeText={setPersonName}
+            <Text style={styles.label}>{t.personOrInstitution}</Text>
+            <View style={styles.chips}>
+              {([["person", t.personKind], ["institution", t.institution]] as [CounterpartyKind, string][]).map(([kind, label]) => (
+                <FeedbackPressable key={kind}
+                  style={[styles.chip, counterpartyKind === kind && styles.btnPrimary]}
+                  onPress={() => setCounterpartyKind(kind)} accessibilityRole="button"
+                  accessibilityState={{ selected: counterpartyKind === kind }}>
+                  <Text style={counterpartyKind === kind ? styles.btnPrimaryText : styles.btnText}>{label}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <TextInput style={[styles.input, { marginTop: 8 }]} value={personName} onChangeText={setPersonName}
               placeholder={t.personPlaceholder} placeholderTextColor={colors.text} maxLength={60} autoFocus />
             <Text style={styles.label}>{t.amount}</Text>
             <TextInput style={styles.input} value={peopleAmount} onChangeText={setPeopleAmount}
@@ -3062,6 +3399,16 @@ export default function Index() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
                     {obligationMovementRevisionLines(revision).map((line, i) => (
+                      <Text key={i} style={styles.txMeta}>{line}</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {(historyCross?.revisions ?? []).map((revision, index) => (
+                <View key={`cross-${revision.editedAt}-${index}`} style={styles.categoryManageRow}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
+                    {crossRevisionLines(revision).map((line, i) => (
                       <Text key={i} style={styles.txMeta}>{line}</Text>
                     ))}
                   </View>
@@ -3627,6 +3974,230 @@ export default function Index() {
         </KeyboardAvoidingView>
       </Modal>
 
+      {/* ── Modal: caixas ── */}
+      <Modal
+        supportedOrientations={["portrait", "landscape"]}
+        visible={modal === "boxes"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <View style={styles.sheet}>
+            <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+              <Text style={styles.sheetTitle}>{t.boxes}</Text>
+              <Text style={styles.txMeta}>{t.boxesHint}</Text>
+              {(() => {
+                const all = allBoxesSummary(currentData());
+                return (
+                  <View style={styles.categoryRow}>
+                    <View style={styles.categoryHeader}>
+                      <Text style={styles.txDescription}>{t.overviewAllBoxes}</Text>
+                      <Text style={styles.txAmount}>{formatMoney(all.totalCents, language)}</Text>
+                    </View>
+                    <Text style={styles.txMeta}>
+                      {t.freeCash}: {formatMoney(all.freeCents, language)}
+                      {all.reservedCents > 0 ? ` · ${t.reservedCash}: ${formatMoney(all.reservedCents, language)}` : ""}
+                      {all.debtCents > 0 ? ` · ${t.debts}: ${formatMoney(all.debtCents, language)}` : ""}
+                      {all.receivableCents > 0 ? ` · ${t.receivables}: ${formatMoney(all.receivableCents, language)}` : ""}
+                    </Text>
+                  </View>
+                );
+              })()}
+              {boxSummaries(currentData()).map(({ box, summary }) => (
+                <View key={box.id} style={styles.categoryRow}>
+                  <View style={styles.categoryHeader}>
+                    <Text style={styles.txDescription}>
+                      {boxLabel(box)}{box.id === activeBoxId ? ` · ${t.activeBox}` : ""}{box.archived ? ` (${t.archived})` : ""}
+                    </Text>
+                    <Text style={styles.txAmount}>{formatMoney(summary.totalCents, language)}</Text>
+                  </View>
+                  <Text style={styles.txMeta}>
+                    {t.freeCash}: {formatMoney(summary.freeCents, language)}
+                    {summary.debtCents > 0 ? ` · ${t.debts}: ${formatMoney(summary.debtCents, language)}` : ""}
+                    {summary.receivableCents > 0 ? ` · ${t.receivables}: ${formatMoney(summary.receivableCents, language)}` : ""}
+                  </Text>
+                  {editingBoxId === box.id ? (
+                    <>
+                      <TextInput style={[styles.input, { marginTop: 8 }]} value={editingBoxName} onChangeText={setEditingBoxName}
+                        placeholder={t.boxName} placeholderTextColor={colors.text} maxLength={40} autoFocus />
+                      <View style={[styles.row, { marginTop: 8 }]}>
+                        <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn, styles.iconBtnWide]} onPress={() => handleRenameBox(box.id)} accessibilityRole="button" accessibilityLabel={`${t.edit}: ${boxLabel(box)}`}>
+                          <ActionIcon name="check" color={colors.onPrimary} />
+                        </FeedbackPressable>
+                        <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setEditingBoxId(null)}>
+                          <Text style={styles.btnText}>{t.cancel}</Text>
+                        </FeedbackPressable>
+                      </View>
+                    </>
+                  ) : deletingBoxId === box.id ? (
+                    <View style={styles.categoryDeleteBox}>
+                      <Text style={styles.bodyText}>{t.deleteBoxBody}</Text>
+                      <View style={styles.row}>
+                        <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleDeleteBox}>
+                          <Text style={styles.btnPrimaryText}>{t.confirmDelete}</Text>
+                        </FeedbackPressable>
+                        <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setDeletingBoxId(null)}>
+                          <Text style={styles.btnText}>{t.cancel}</Text>
+                        </FeedbackPressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={[styles.chips, { marginTop: 8 }]}>
+                      {box.id !== activeBoxId && !box.archived ? (
+                        <FeedbackPressable style={styles.chip} onPress={() => handleSwitchBox(box.id)} accessibilityRole="button" accessibilityLabel={`${t.boxes}: ${boxLabel(box)}`}>
+                          <Text style={styles.btnText}>{boxLabel(box)}</Text>
+                        </FeedbackPressable>
+                      ) : null}
+                      <FeedbackPressable style={styles.iconBtnSmall} onPress={() => { setEditingBoxId(box.id); setEditingBoxName(boxLabel(box)); setBoxError(""); }} accessibilityRole="button" accessibilityLabel={`${t.edit}: ${boxLabel(box)}`}>
+                        <ActionIcon name="edit" color={colors.text} size={18} />
+                      </FeedbackPressable>
+                      <FeedbackPressable style={styles.iconBtnSmall} onPress={() => handleArchiveBox(box)} accessibilityRole="button" accessibilityLabel={`${box.archived ? t.unarchive : t.archive}: ${boxLabel(box)}`}>
+                        <ActionIcon name={box.archived ? "unarchive" : "archive"} color={colors.text} size={18} />
+                      </FeedbackPressable>
+                      {boxesList.length > 1 ? (
+                        <FeedbackPressable style={styles.iconBtnSmall} onPress={() => setDeletingBoxId(box.id)} accessibilityRole="button" accessibilityLabel={`${t.deleteBox}: ${boxLabel(box)}`}>
+                          <ActionIcon name="trash" color={colors.text} size={18} />
+                        </FeedbackPressable>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
+              ))}
+              {crossMovements.filter((cm) => cm.kind === "loan" && crossLoanOutstandingCents(crossMovements, cm.id) > 0).map((loan) => (
+                <View key={loan.id} style={styles.categoryRow}>
+                  <View style={styles.categoryHeader}>
+                    <Text style={styles.txDescription}>{t.loanBetweenBoxes}: {boxLabel(loan.fromBoxId, loan.fromBoxName)} → {boxLabel(loan.toBoxId, loan.toBoxName)}</Text>
+                    <Text style={styles.txAmount}>{formatMoney(crossLoanOutstandingCents(crossMovements, loan.id), language)}</Text>
+                  </View>
+                  <View style={[styles.chips, { marginTop: 8 }]}>
+                    <FeedbackPressable style={styles.chip} onPress={() => openCross("loanReturn", loan)} accessibilityRole="button" accessibilityLabel={t.returnBoxLoan}>
+                      <Text style={styles.btnText}>{t.returnBoxLoan}</Text>
+                    </FeedbackPressable>
+                  </View>
+                </View>
+              ))}
+              {boxesList.filter((b) => !b.archived).length > 1 ? (
+                <View style={[styles.chips, { marginTop: 10 }]}>
+                  <FeedbackPressable style={styles.chip} onPress={() => openCross("transfer")} accessibilityRole="button" accessibilityLabel={t.transferBetweenBoxes}>
+                    <ActionIcon name="plus" color={colors.text} size={16} />
+                    <Text style={styles.btnText}>{t.transferBetweenBoxes}</Text>
+                  </FeedbackPressable>
+                  <FeedbackPressable style={styles.chip} onPress={() => openCross("loan")} accessibilityRole="button" accessibilityLabel={t.loanBetweenBoxes}>
+                    <ActionIcon name="plus" color={colors.text} size={16} />
+                    <Text style={styles.btnText}>{t.loanBetweenBoxes}</Text>
+                  </FeedbackPressable>
+                </View>
+              ) : null}
+              <Text style={styles.label}>{t.newBox}</Text>
+              <TextInput style={styles.input} value={newBoxName} onChangeText={setNewBoxName}
+                placeholder={t.boxName} placeholderTextColor={colors.text} maxLength={40} />
+              {boxError ? <Text style={styles.error}>{boxError}</Text> : null}
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.iconBtnWide]} onPress={handleCreateBox} accessibilityRole="button" accessibilityLabel={`${t.create}: ${t.newBox}`}>
+                <ActionIcon name="plus" color={colors.onPrimary} />
+              </FeedbackPressable>
+            </ScrollView>
+            <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={() => setModal(null)} accessibilityRole="button" accessibilityLabel={t.close}>
+              <ActionIcon name="close" color={colors.text} />
+            </FeedbackPressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Modal: movimento entre caixas ── */}
+      <Modal
+        supportedOrientations={["portrait", "landscape"]}
+        visible={modal === "cross"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal("boxes")}
+      >
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <ScrollView style={styles.sheet} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+            <Text style={styles.sheetTitle}>
+              {crossKind === "transfer" ? t.transferBetweenBoxes : crossKind === "loan" ? t.loanBetweenBoxes : t.returnBoxLoan}
+            </Text>
+            <Text style={styles.txMeta}>{t.boxesHint}</Text>
+            <Text style={styles.label}>{t.fromBox}</Text>
+            <View style={styles.chips}>
+              {boxesList.filter((b) => !b.archived || b.id === crossFromBox).map((box) => (
+                <FeedbackPressable key={box.id} style={[styles.chip, crossFromBox === box.id && styles.btnPrimary]}
+                  onPress={() => { setCrossFromBox(box.id); setCrossFromAccount(boxAccounts(box.id).find((a) => !a.archived)?.id ?? DEFAULT_WALLET_ID); }}
+                  accessibilityRole="button" accessibilityState={{ selected: crossFromBox === box.id }}>
+                  <Text style={crossFromBox === box.id ? styles.btnPrimaryText : styles.btnText}>{boxLabel(box)}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <Text style={styles.label}>{t.account}</Text>
+            <View style={styles.chips}>
+              {boxAccounts(crossFromBox).filter((a) => !a.archived || a.id === crossFromAccount).map((account) => (
+                <FeedbackPressable key={account.id} style={[styles.chip, crossFromAccount === account.id && styles.btnPrimary]}
+                  onPress={() => setCrossFromAccount(account.id)} accessibilityRole="button"
+                  accessibilityState={{ selected: crossFromAccount === account.id }}>
+                  <Text style={crossFromAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{boxAccountLabel(crossFromBox, account.id, account.name)}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <Text style={styles.label}>{t.toBox}</Text>
+            <View style={styles.chips}>
+              {boxesList.filter((b) => (!b.archived || b.id === crossToBox) && b.id !== crossFromBox).map((box) => (
+                <FeedbackPressable key={box.id} style={[styles.chip, crossToBox === box.id && styles.btnPrimary]}
+                  onPress={() => { setCrossToBox(box.id); setCrossToAccount(boxAccounts(box.id).find((a) => !a.archived)?.id ?? DEFAULT_WALLET_ID); }}
+                  accessibilityRole="button" accessibilityState={{ selected: crossToBox === box.id }}>
+                  <Text style={crossToBox === box.id ? styles.btnPrimaryText : styles.btnText}>{boxLabel(box)}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <Text style={styles.label}>{t.account}</Text>
+            <View style={styles.chips}>
+              {boxAccounts(crossToBox).filter((a) => !a.archived || a.id === crossToAccount).map((account) => (
+                <FeedbackPressable key={account.id} style={[styles.chip, crossToAccount === account.id && styles.btnPrimary]}
+                  onPress={() => setCrossToAccount(account.id)} accessibilityRole="button"
+                  accessibilityState={{ selected: crossToAccount === account.id }}>
+                  <Text style={crossToAccount === account.id ? styles.btnPrimaryText : styles.btnText}>{boxAccountLabel(crossToBox, account.id, account.name)}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <Text style={styles.label}>{t.amount}</Text>
+            <TextInput style={styles.input} value={crossAmount} onChangeText={setCrossAmount}
+              placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" autoFocus />
+            {crossKind === "loan" ? (
+              <View style={styles.dateTimeRow}>
+                {dateField(t.dueDate, crossDue, setCrossDue)}
+                <View style={styles.timeField}>
+                  <Text style={styles.label}>{t.installments}</Text>
+                  <TextInput style={[styles.input, styles.dateTimeInput]} value={crossInstallments}
+                    onChangeText={(v) => setCrossInstallments(v.replace(/[^0-9]/g, "").slice(0, 2))}
+                    keyboardType="number-pad" accessibilityLabel={t.installments} />
+                </View>
+              </View>
+            ) : null}
+            <Text style={styles.label}>{t.description}</Text>
+            <TextInput style={styles.input} value={crossDescription} onChangeText={setCrossDescription}
+              placeholder={t.descriptionPlaceholder} placeholderTextColor={colors.text} />
+            <View style={styles.dateTimeRow}>
+              {dateField(t.date, crossDate, setCrossDate)}
+              {timeField(t.time, crossTime, setCrossTime)}
+            </View>
+            {crossError ? <Text style={styles.error}>{crossError}</Text> : null}
+            <View style={[styles.row, { marginTop: 14 }]}>
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleSaveCross}>
+                <Text style={styles.btnPrimaryText}>{crossEditingId ? t.saveChanges : t.save}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setModal(crossEditingId ? null : "boxes")}>
+                <Text style={styles.btnText}>{t.cancel}</Text>
+              </FeedbackPressable>
+            </View>
+            {crossEditingId ? (
+              <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
+                onPress={() => handleDeleteCross(crossEditingId)} accessibilityRole="button" accessibilityLabel={t.delete}>
+                <ActionIcon name="trash" color={colors.text} />
+              </FeedbackPressable>
+            ) : null}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* ── Modal: menu com aba Configuracoes dentro do popup.
           Idioma, tema e reset moram em Configuracoes; o idioma
           abre popup proprio por cima do menu. ── */}
@@ -3652,6 +4223,17 @@ export default function Index() {
             {menuView === "main" ? (
               <>
                 <Text style={styles.sheetTitle}>{t.menu}</Text>
+
+                <FeedbackPressable
+                  style={[styles.btn, styles.menuBtn]}
+                  onPress={() => {
+                    setBoxError("");
+                    setDeletingBoxId(null);
+                    setModal("boxes");
+                  }}
+                >
+                  <Text style={styles.btnText}>{t.boxes} · {activeBox ? boxLabel(activeBox) : t.mainBox}</Text>
+                </FeedbackPressable>
 
                 <FeedbackPressable
                   style={[styles.btn, styles.menuBtn]}
@@ -3926,6 +4508,15 @@ export default function Index() {
             >
               <ActionIcon name="download" color={colors.onPrimary} />
               <Text style={styles.btnPrimaryText}>{t.exportCsv}</Text>
+            </FeedbackPressable>
+            <FeedbackPressable
+              style={[styles.btn, styles.btnPrimary, styles.menuBtn, styles.menuBtnRow]}
+              onPress={handleExportPdf}
+              accessibilityRole="button"
+              accessibilityLabel={t.exportPdf}
+            >
+              <ActionIcon name="download" color={colors.onPrimary} />
+              <Text style={styles.btnPrimaryText}>{t.exportPdf}</Text>
             </FeedbackPressable>
             <FeedbackPressable
               style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
@@ -4295,6 +4886,12 @@ function makeStyles(
     },
     h1: { ...font, fontSize: landscape ? 20 : 23, color: C.text, flexShrink: 1, minWidth: 0 },
     subtitle: { ...font, fontSize: landscape ? 11 : 12, color: C.text, marginTop: 2 },
+    boxSelector: {
+      flexDirection: "row", alignItems: "center", gap: 4,
+      alignSelf: "flex-start", maxWidth: "100%", minWidth: 0,
+      paddingVertical: 2, paddingRight: 6,
+    },
+    boxSelectorText: { ...font, fontSize: landscape ? 12 : 13, color: C.text, flexShrink: 1, minWidth: 0 },
     // Botao de icone: icone centrado horizontal e verticalmente,
     // area de toque confortavel (44x44).
     iconBtn: {
