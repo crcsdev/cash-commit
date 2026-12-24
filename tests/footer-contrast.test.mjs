@@ -14,8 +14,12 @@ const html = read("../src/app/+html.tsx");
 const palette = read("../src/lib/theme-colors.ts");
 
 function styleBody(name) {
-  const block = index.slice(index.indexOf(name + ": {"));
-  return block.slice(0, block.indexOf("},"));
+  const start = index.indexOf("\n    " + name + ":");
+  const block = index.slice(start);
+  // Estilo ternario (landscape/retrato) tem dois blocos.
+  const ternary = /^\n    \w+: landscape/.test(block);
+  const end = ternary ? block.indexOf("\n    },") : block.indexOf("},");
+  return block.slice(0, end);
 }
 
 test("rodape pinta da mesma fonte de tema ao voltar do statement", () => {

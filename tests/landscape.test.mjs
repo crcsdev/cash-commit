@@ -52,10 +52,32 @@ test("popups cabem na altura menor com rolagem interna", () => {
   assert.match(index, /<ScrollView style=\{styles\.sheet\} contentContainerStyle=\{styles\.sheetContent\}[^>]*>\n\s+<Text style=\{styles\.sheetTitle\}>\{t\.reset\}/);
 });
 
-test("rodape e cabecalho compactos no landscape, retrato intacto", () => {
-  assert.match(index, /height: landscape \? 52 : 64/g);
-  assert.equal((index.match(/height: landscape \? 52 : 64/g) || []).length, 2);
+test("cabecalho compacto no landscape, retrato intacto", () => {
   assert.match(index, /fontSize: landscape \? 20 : 23/);
+  // Retrato mantem rodape horizontal com botoes de 64.
+  assert.match(index, /minHeight: landscape \? 88 : 64/);
+  assert.equal((index.match(/minHeight: landscape \? 88 : 64/g) || []).length, 2);
+});
+
+test("landscape: Extrato e + na vertical a direita, dashboards na area restante", () => {
+  // Inicial em linha: rolagem dos dashboards + barra lateral.
+  assert.match(index, /flexDirection: landscape \? "row" : "column"/);
+  assert.match(index, /homeScroll: \{ flex: 1, minHeight: 0, minWidth: 0/);
+  // Barra lateral vertical fixa a direita, empilhada.
+  assert.match(index, /homeActions: landscape/);
+  assert.match(index, /flexDirection: "column",\n\s+gap: 10,\n\s+flexShrink: 0,\n\s+width: 104/);
+  assert.match(index, /alignSelf: "stretch"/);
+  // Botoes preenchem a altura da barra, icones centrados.
+  assert.match(index, /statementBtn: \{\n\s+flex: 1,/);
+  assert.match(index, /plusBtn: \{\n\s+flex: 1,/);
+  // Dashboards ocupam toda a largura e altura restantes,
+  // sem teto de 1100 nem faixa vazia embaixo.
+  assert.match(index, /alignContent: "stretch"/);
+  assert.match(index, /homeGrid: landscape[\s\S]*?flex: 1,/);
+  assert.match(index, /maxWidth: landscape \? "100%" : contentMax/);
+  // Barra pinta do tema atual, sem ficar preta ao voltar.
+  assert.match(index, /key=\{"home-actions-" \+ themeMode\}/);
+  assert.match(index, /styles\.homeActions, \{ backgroundColor: colors\.background \}/);
 });
 
 test("filtro por dia no extrato, combinado e limpavel", () => {

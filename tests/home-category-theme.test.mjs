@@ -25,10 +25,10 @@ test("categorias aparecem na primeira abertura, sem visitar o extrato", () => {
   // Conteudo da rolagem centraliza pelos filhos, sem alignSelf
   // center no container cortando a altura no Safari.
   assert.doesNotMatch(styleBody("homeContent"), /alignSelf/);
-  assert.match(styleBody("homeContent"), /alignItems: "center"/);
+  assert.match(styleBody("homeContent"), /alignItems: landscape \? "stretch" : "center"/);
   assert.match(styleBody("homeContent"), /flexGrow: 1/);
   assert.match(styleBody("homeCard"), /width: "100%"/);
-  assert.match(styleBody("homeCard"), /maxWidth: contentMax/);
+  assert.match(styleBody("homeCard"), /maxWidth: landscape \? "100%" : contentMax/);
   assert.match(styleBody("categoryList"), /width: "100%"/);
   assert.match(styleBody("categoryRow"), /width: "100%"/);
 });

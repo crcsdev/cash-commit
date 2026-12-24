@@ -17,8 +17,10 @@ const home = index.slice(homeStart, statementStart);
 const statement = index.slice(statementStart, modalStart);
 
 function styleBody(name) {
-  const block = index.slice(index.indexOf(`${name}: {`));
-  return block.slice(0, block.indexOf("},"));
+  const block = index.slice(index.indexOf(`\n    ${name}:`));
+  const ternary = /^\n    \w+: landscape/.test(block);
+  const end = ternary ? block.indexOf("\n    },") : block.indexOf("},");
+  return block.slice(0, end);
 }
 
 test("inicial sem extrato, com rolagem natural e rodape fixo", () => {

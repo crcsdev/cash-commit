@@ -1777,7 +1777,7 @@ export default function Index() {
         </View>
         </ScrollView>
 
-          {/* ── Rodape fixo: Extrato + botao grande + ── */}
+          {/* ── Extrato + botao grande +: rodape no retrato, barra vertical a direita no landscape ── */}
           <View
             key={"home-actions-" + themeMode}
             style={[styles.homeActions, { backgroundColor: colors.background }]}
@@ -3521,34 +3521,42 @@ function makeStyles(
     // Inicial com rolagem natural (autorizado pelo Caio): cada
     // cartao tem altura natural e respiro; header e rodape com
     // Extrato/+ ficam fixos fora da rolagem.
+    // Landscape: dashboards a esquerda ocupando toda a area
+    // restante e botoes Extrato/+ na vertical a direita.
+    // Retrato: coluna com rodape embaixo, como sempre.
     home: {
       flex: 1,
+      flexDirection: landscape ? "row" : "column",
       minHeight: 0,
+      minWidth: 0,
       width: "100%",
       maxWidth: "100%",
       backgroundColor: C.background,
     },
-    homeScroll: { flex: 1, minHeight: 0, width: "100%" },
+    homeScroll: { flex: 1, minHeight: 0, minWidth: 0, width: landscape ? undefined : "100%" },
     homeContent: {
       width: "100%",
       minWidth: 0,
       flexGrow: 1,
-      alignItems: "center",
+      alignItems: landscape ? "stretch" : "center",
       padding: landscape ? 12 : 16,
-      paddingBottom: 6,
+      paddingBottom: landscape ? 12 : 6,
     },
     // Inicial: retrato em coluna; landscape em duas colunas
     // (caixa/contas e grafico lado a lado, categorias ao lado),
     // cada cartao com altura natural e respiro entre eles.
     homeGrid: landscape
       ? {
+          flex: 1,
           flexDirection: "row",
           flexWrap: "wrap",
           gap: 12,
           alignItems: "stretch",
+          alignContent: "stretch",
           width: "100%",
-          maxWidth: contentMax,
+          maxWidth: "100%",
           minWidth: 0,
+          minHeight: 0,
         }
       : {
           flexDirection: "column",
@@ -3562,27 +3570,47 @@ function makeStyles(
     homeGridCardWide: landscape
       ? { flexBasis: "100%", flexGrow: 1, marginBottom: 0 }
       : {},
-    homeCard: { padding: 16, marginBottom: 12, width: "100%", maxWidth: contentMax, minWidth: 0 },
+    homeCard: { padding: 16, marginBottom: landscape ? 0 : 12, width: "100%", maxWidth: landscape ? "100%" : contentMax, minWidth: 0 },
     chartCard: { overflow: "hidden" },
-    categoryCard: { marginBottom: 12 },
+    categoryCard: { marginBottom: landscape ? 0 : 12 },
     categoryList: { width: "100%", maxWidth: "100%", minWidth: 0 },
-    homeActions: {
-      flexDirection: "row",
-      gap: 10,
-      flexShrink: 0,
-      width: "100%",
-      maxWidth: contentMax,
-      alignSelf: "center",
-      minWidth: 0,
-      paddingHorizontal: 16,
-      paddingTop: 6,
-      paddingBottom: landscape ? 8 : 12,
-      backgroundColor: C.background,
-    },
+    // Retrato: rodape horizontal embaixo. Landscape: barra
+    // lateral vertical a direita, Extrato e + empilhados
+    // preenchendo a altura, fora da rolagem dos dashboards.
+    homeActions: landscape
+      ? {
+          flexDirection: "column",
+          gap: 10,
+          flexShrink: 0,
+          width: 104,
+          alignSelf: "stretch",
+          minWidth: 0,
+          minHeight: 0,
+          paddingLeft: 2,
+          paddingRight: 12,
+          paddingTop: 12,
+          paddingBottom: 12,
+          backgroundColor: C.background,
+        }
+      : {
+          flexDirection: "row",
+          gap: 10,
+          flexShrink: 0,
+          width: "100%",
+          maxWidth: contentMax,
+          alignSelf: "center",
+          minWidth: 0,
+          paddingHorizontal: 16,
+          paddingTop: 6,
+          paddingBottom: 12,
+          backgroundColor: C.background,
+        },
     statementBtn: {
       flex: 1,
       minWidth: 0,
-      height: landscape ? 52 : 64,
+      width: landscape ? "100%" : undefined,
+      minHeight: landscape ? 88 : 64,
+      height: landscape ? undefined : 64,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.surface,
@@ -3666,7 +3694,7 @@ function makeStyles(
       alignItems: "center",
       width: "100%",
       minWidth: 0,
-      maxWidth: contentMax,
+      maxWidth: landscape ? "100%" : contentMax,
       alignSelf: "center",
       paddingVertical: landscape ? 4 : 8,
       gap: 12,
@@ -3798,10 +3826,12 @@ function makeStyles(
     plusBtn: {
       flex: 1,
       minWidth: 0,
+      width: landscape ? "100%" : undefined,
       backgroundColor: C.primary,
       borderWidth: 1,
       borderColor: C.border,
-      height: landscape ? 52 : 64,
+      minHeight: landscape ? 88 : 64,
+      height: landscape ? undefined : 64,
       alignItems: "center",
       justifyContent: "center",
     },
