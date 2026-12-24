@@ -44,6 +44,7 @@ import { HTML_LANG } from "../lib/seo-head";
 import { loadCashData, saveCashData } from "../lib/storage";
 import {
   accountBalances,
+  addObligationMovement,
   buildPeriodExportCsv,
   cardNameTaken,
   cashSummary,
@@ -62,7 +63,11 @@ import {
   DEFAULT_WALLET_ID,
   deleteAccount,
   deleteCategory,
+  deleteObligation,
+  deleteObligationMovement,
   deleteMethod,
+  editObligation,
+  editObligationMovement,
   editTransaction,
   editTransfer,
   isBuiltinCategoryId,
@@ -72,6 +77,7 @@ import {
   makeCategory,
   makeCreditCard,
   makeMethod,
+  makeObligation,
   makeTransfer,
   methodNameTaken,
   moveCategory,
@@ -82,6 +88,10 @@ import {
   makeTransaction,
   mergeRevisionHistories,
   monthlySeries,
+  obligationMovementEffectCents,
+  obligationMovementFits,
+  obligationPrincipalEffectCents,
+  obligationSummaries,
   monthTotals,
   parseAmountToCents,
   parseSignedAmountToCents,
@@ -107,6 +117,10 @@ import {
   type CardReserveMode,
   type CategoryId,
   type CreditCard,
+  type Obligation,
+  type ObligationKind,
+  type ObligationMovement,
+  type ObligationMovementKind,
   type PaymentMethod,
   type Transaction,
   type TransactionType,
@@ -115,8 +129,8 @@ import {
   type WalletId,
 } from "../lib/transactions";
 
-type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | "export" | null;
-type EditingItem = { kind: "tx" | "transfer" | "cardmv"; id: string } | null;
+type OpenModal = "commit" | "menu" | "categories" | "wallets" | "reset" | "history" | "export" | "people" | "peopleMovement" | null;
+type EditingItem = { kind: "tx" | "transfer" | "cardmv" | "obligation" | "obmv"; id: string } | null;
 
 // Data/hora locais em texto AAAA-MM-DD e HH:MM (fuso do aparelho).
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -384,6 +398,9 @@ export default function Index() {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [cardsList, setCardsList] = useState<CreditCard[]>([]);
   const [cardMovements, setCardMovements] = useState<CardMovement[]>([]);
+  const [obligations, setObligations] = useState<Obligation[]>([]);
+  const [obligationMovements, setObligationMovements] = useState<ObligationMovement[]>([]);
+  const [typeFilter, setTypeFilter] = useState<"all" | "tx" | "transfer" | "cardmv" | "people">("all");
   const [walletFilter, setWalletFilter] = useState<string | "all">("all");
   const [methodFilter, setMethodFilter] = useState<string | "all">("all");
   const [categoryFilter, setCategoryFilter] = useState<string | "all">("all");
@@ -438,6 +455,7 @@ export default function Index() {
     methodFilter: string | "all";
     categoryFilter: string | "all";
     dayFilter: string;
+    typeFilter: "all" | "tx" | "transfer" | "cardmv" | "people";
   } | null>(null);
   const screenRef = useRef(screen);
   screenRef.current = screen;
@@ -449,6 +467,7 @@ export default function Index() {
       setMethodFilter(saved.methodFilter);
       setCategoryFilter(saved.categoryFilter);
       setDayFilter(saved.dayFilter);
+      setTypeFilter(saved.typeFilter);
     }
     homeReturnRef.current = null;
     setScreen("home");
@@ -460,6 +479,7 @@ export default function Index() {
       methodFilter,
       categoryFilter,
       dayFilter,
+      typeFilter,
     };
     setScreen("statement");
     if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -469,7 +489,7 @@ export default function Index() {
         window.location.href,
       );
     }
-  }, [monthOffset, walletFilter, methodFilter, categoryFilter, dayFilter]);
+  }, [monthOffset, walletFilter, methodFilter, categoryFilter, dayFilter, typeFilter]);
   const closeStatement = useCallback(() => {
     restoreHome();
     if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -498,13 +518,14 @@ export default function Index() {
           methodFilter,
           categoryFilter,
           dayFilter,
+          typeFilter,
         };
         setScreen("statement");
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [restoreHome, monthOffset, walletFilter, methodFilter, categoryFilter, dayFilter]);
+  }, [restoreHome, monthOffset, walletFilter, methodFilter, categoryFilter, dayFilter, typeFilter]);
   useEffect(() => {
     if (screen !== "statement" || modal) return;
     const subscription = BackHandler.addEventListener(
@@ -584,6 +605,29 @@ export default function Index() {
   const [deletingCardId, setDeletingCardId] = useState<string | null>(null);
   const [cardActionAmount, setCardActionAmount] = useState("");
   const [cardActionAccount, setCardActionAccount] = useState<string>(DEFAULT_WALLET_ID);
+  // Dinheiro com pessoas: formulario do registro e do movimento
+  // (devolver/pagar/receber/usar/repor), folhas proprias com
+  // rolagem e teclado, sem empilhar Modal.
+  const [peopleKind, setPeopleKind] = useState<ObligationKind>("held");
+  const [editingObligationId, setEditingObligationId] = useState<string | null>(null);
+  const [personName, setPersonName] = useState("");
+  const [peopleAmount, setPeopleAmount] = useState("");
+  const [peopleAccount, setPeopleAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [peopleDue, setPeopleDue] = useState("");
+  const [peopleInstallments, setPeopleInstallments] = useState("1");
+  const [peopleDescription, setPeopleDescription] = useState("");
+  const [peopleDate, setPeopleDate] = useState(() => localDateText(new Date()));
+  const [peopleTime, setPeopleTime] = useState(() => localTimeText(new Date()));
+  const [peopleError, setPeopleError] = useState("");
+  const [confirmDeleteObligation, setConfirmDeleteObligation] = useState(false);
+  const [movementTarget, setMovementTarget] = useState<{ obligationId: string; kind: ObligationMovementKind; editingId: string | null } | null>(null);
+  const [mvAmount, setMvAmount] = useState("");
+  const [mvInterest, setMvInterest] = useState("");
+  const [mvAccount, setMvAccount] = useState<string>(DEFAULT_WALLET_ID);
+  const [mvDescription, setMvDescription] = useState("");
+  const [mvDate, setMvDate] = useState(() => localDateText(new Date()));
+  const [mvTime, setMvTime] = useState(() => localTimeText(new Date()));
+  const [mvError, setMvError] = useState("");
   // Exportar caixa de um periodo: mes selecionado ou intervalo.
   const [exportPreset, setExportPreset] = useState<"month" | "custom">("month");
   const [exportStart, setExportStart] = useState("");
@@ -611,6 +655,10 @@ export default function Index() {
   cardsRef.current = cardsList;
   const cardMovementsRef = useRef<CardMovement[]>([]);
   cardMovementsRef.current = cardMovements;
+  const obligationsRef = useRef<Obligation[]>([]);
+  obligationsRef.current = obligations;
+  const obligationMovementsRef = useRef<ObligationMovement[]>([]);
+  obligationMovementsRef.current = obligationMovements;
   const resetAtRef = useRef<string | null>(null);
   resetAtRef.current = resetAt;
 
@@ -633,6 +681,8 @@ export default function Index() {
       setTransfers(saved.transfers);
       setCardsList(saved.creditCards);
       setCardMovements(saved.cardMovements);
+      setObligations(saved.obligations);
+      setObligationMovements(saved.obligationMovements);
       setLoaded(true);
     });
   }, []);
@@ -648,6 +698,8 @@ export default function Index() {
       setTransfers(clean.transfers);
       setCardsList(clean.creditCards);
       setCardMovements(clean.cardMovements);
+      setObligations(clean.obligations);
+      setObligationMovements(clean.obligationMovements);
       void saveCashData(clean);
       if (sync) {
         void stoicData.save(clean).catch(() => {});
@@ -671,6 +723,8 @@ export default function Index() {
           transfers: transfersRef.current,
           creditCards: cardsRef.current,
           cardMovements: cardMovementsRef.current,
+          obligations: obligationsRef.current,
+          obligationMovements: obligationMovementsRef.current,
           resetAt: resetAtRef.current,
         },
         sync,
@@ -696,22 +750,26 @@ export default function Index() {
     [filteredTransactions, selectedMonth],
   );
   const balances = useMemo(
-    () => accountBalances({ accounts: walletsList, transactions, transfers, cardMovements }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
-    [walletsList, transactions, transfers, cardMovements],
+    () => accountBalances({ accounts: walletsList, transactions, transfers, cardMovements, obligations, obligationMovements }).map((row) => ({ wallet: row.account, balanceCents: row.balanceCents })),
+    [walletsList, transactions, transfers, cardMovements, obligations, obligationMovements],
   );
   const currentBalance = useMemo(
     () => walletFilter === "all"
-      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements })
+      ? totalCashBalanceCents({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements, obligations, obligationMovements })
       : balances.find((row) => row.wallet.id === walletFilter)?.balanceCents ?? 0,
-    [walletFilter, walletsList, transactions, transfers, balances, cardsList, cardMovements],
+    [walletFilter, walletsList, transactions, transfers, balances, cardsList, cardMovements, obligations, obligationMovements],
   );
   const cash = useMemo(
-    () => cashSummary({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements }),
-    [walletsList, transactions, transfers, cardsList, cardMovements],
+    () => cashSummary({ accounts: walletsList, transactions, transfers, creditCards: cardsList, cardMovements, obligations, obligationMovements }),
+    [walletsList, transactions, transfers, cardsList, cardMovements, obligations, obligationMovements],
   );
   const cardSummaries = useMemo(
     () => cardsList.map((card) => creditCardSummary({ transactions, cardMovements }, card)),
     [cardsList, transactions, cardMovements],
+  );
+  const peopleSummaries = useMemo(
+    () => obligationSummaries({ obligations, obligationMovements }),
+    [obligations, obligationMovements],
   );
   const categories = useMemo(
     () => categoryTotals(filteredTransactions, selectedMonth),
@@ -758,20 +816,34 @@ export default function Index() {
     }),
     [cardMovements, selectedMonth, walletFilter, methodFilter, methodsList],
   );
+  const monthPeopleItems = useMemo(() => {
+    if (methodFilter !== "all") return [];
+    const inMonth = (iso: string) => { const d = new Date(iso); return d.getFullYear() === selectedMonth.getFullYear() && d.getMonth() === selectedMonth.getMonth(); };
+    const byId = new Map(obligations.map((ob) => [ob.id, ob]));
+    return [
+      ...obligations.filter((ob) => inMonth(ob.createdAt) && (walletFilter === "all" || ob.accountId === walletFilter))
+        .map((ob) => ({ kind: "obligation" as const, createdAt: ob.createdAt, id: ob.id, ob })),
+      ...obligationMovements.filter((om) => inMonth(om.createdAt) && byId.has(om.obligationId) && (walletFilter === "all" || om.accountId === walletFilter))
+        .map((om) => ({ kind: "obmv" as const, createdAt: om.createdAt, id: om.id, om, ob: byId.get(om.obligationId) as Obligation })),
+    ];
+  }, [obligations, obligationMovements, selectedMonth, walletFilter, methodFilter]);
   const statementItems = useMemo(
     () => {
       const all = [
         ...monthItems,
         ...monthCardMovements.map((mv) => ({ kind: "cardmv" as const, createdAt: mv.createdAt, id: mv.id, mv })),
+        ...monthPeopleItems,
       ].sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt));
-      const byCategory = categoryFilter === "all" ? all : all.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter);
-      // Filtro por dia combinado com mes/conta/forma/categoria:
+      const byType = typeFilter === "all" ? all : all.filter((item) =>
+        typeFilter === "people" ? item.kind === "obligation" || item.kind === "obmv" : item.kind === typeFilter);
+      const byCategory = categoryFilter === "all" ? byType : byType.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter);
+      // Filtro por dia combinado com mes/conta/forma/categoria/tipo:
       // so o dia escolhido, no fuso do aparelho.
       return /^\d{4}-\d{2}-\d{2}$/.test(dayFilter)
         ? byCategory.filter((item) => localDateText(new Date(item.createdAt)) === dayFilter)
         : byCategory;
     },
-    [monthItems, monthCardMovements, categoryFilter, dayFilter],
+    [monthItems, monthCardMovements, monthPeopleItems, categoryFilter, dayFilter, typeFilter],
   );
   const activeWallets = walletsList.filter((w) => !w.archived);
   const activeMethods = methodsList.filter((m) => !m.archived && activeWallets.some((a) => a.id === m.accountId));
@@ -850,6 +922,15 @@ export default function Index() {
     },
     [cardsList],
   );
+  const obligationKindLabel = useCallback((kind: ObligationKind): string =>
+    kind === "held" ? t.heldMoney : kind === "debt" ? t.debts : t.receivables, [t]);
+  const obligationActionLabel = useCallback((kind: ObligationKind, action: "create" | ObligationMovementKind): string => {
+    if (action === "create") return kind === "held" ? t.holdForSomeone : kind === "debt" ? t.borrowMoney : t.lendMoney;
+    if (action === "spend") return t.spendHeld;
+    if (action === "replace") return t.replaceHeld;
+    if (action === "increase") return kind === "held" ? t.receiveMoreHeld : kind === "debt" ? t.borrowMore : t.lendMore;
+    return kind === "held" ? t.returnHeld : kind === "debt" ? t.payDebt : t.receiveBack;
+  }, [t]);
   const currentData = (): Required<CashData> => ({
     version: 1,
     transactions: transactionsRef.current,
@@ -860,6 +941,8 @@ export default function Index() {
     transfers: transfersRef.current,
     creditCards: cardsRef.current,
     cardMovements: cardMovementsRef.current,
+    obligations: obligationsRef.current,
+    obligationMovements: obligationMovementsRef.current,
     resetAt: resetAtRef.current,
   });
 
@@ -1168,6 +1251,10 @@ export default function Index() {
       creditCards: t.creditCards, card: t.creditCards, invoicePayment: t.invoicePayment,
       applyLimit: t.applyLimit, redeemLimit: t.redeemLimit, limit: t.totalLimit,
       available: t.availableLimit, invoice: t.currentInvoice,
+      people: t.peopleMoney, heldMoney: t.heldMoney, debts: t.debts,
+      receivables: t.receivables, toReplace: t.toReplace, person: t.person,
+      dueDate: t.dueDate,
+      obligationLabel: (kind, action) => obligationActionLabel(kind, action),
       cardLabel: (id, snapshot) => cardLabel(id, snapshot),
       categoryLabel: (id) => categoryLabel(id),
       accountLabel: (id) => walletLabel(id),
@@ -1181,7 +1268,7 @@ export default function Index() {
     if (resetText.trim().toUpperCase() !== "RESET" || !resetAck) return;
     const clean = resetCashData();
     applyData(clean);
-    setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); homeReturnRef.current = null; setScreen("home");
+    setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); setTypeFilter("all"); setDayFilter(""); homeReturnRef.current = null; setScreen("home");
     setSelectedMethod("cash"); setSelectedAccount(DEFAULT_WALLET_ID);
     setFromWallet("bank"); setToWallet(DEFAULT_WALLET_ID);
     setMonthOffset(0); setResetText(""); setResetAck(false); setResetDone(true);
@@ -1367,6 +1454,14 @@ export default function Index() {
   };
 
   const handleDelete = (id: string) => {
+    // Apagar o lancamento de juros limpa o juros do movimento ligado.
+    if (obligationMovementsRef.current.some((mv) => mv.linkedTransactionId === id)) {
+      applyData({ ...currentData(),
+        transactions: transactionsRef.current.filter((tx) => tx.id !== id),
+        obligationMovements: obligationMovementsRef.current.map((mv) =>
+          mv.linkedTransactionId === id ? { ...mv, interestCents: 0, linkedTransactionId: null } : mv) });
+      return;
+    }
     applyTransactions(transactionsRef.current.filter((tx) => tx.id !== id));
   };
   const handleDeleteCardMovement = (id: string) => {
@@ -1374,6 +1469,118 @@ export default function Index() {
   };
   const handleDeleteTransfer = (id: string) => {
     applyData({ ...currentData(), transfers: transfersRef.current.filter((tr) => tr.id !== id) });
+  };
+
+  // ── Dinheiro com pessoas ──
+  const openNewObligation = (kind: ObligationKind) => {
+    const now = new Date();
+    setPeopleKind(kind); setEditingObligationId(null); setPersonName("");
+    setPeopleAmount(""); setPeopleDescription(""); setPeopleDue("");
+    setPeopleInstallments("1"); setPeopleError(""); setConfirmDeleteObligation(false);
+    setPeopleAccount(activeWallets[0]?.id ?? DEFAULT_WALLET_ID);
+    setPeopleDate(localDateText(now)); setPeopleTime(localTimeText(now));
+    setModal("people");
+  };
+  const openEditObligation = (ob: Obligation) => {
+    setPeopleKind(ob.kind); setEditingObligationId(ob.id); setPersonName(ob.person);
+    setPeopleAmount((ob.principalCents / 100).toFixed(2));
+    setPeopleDescription(ob.description); setPeopleDue(ob.dueDate ?? "");
+    setPeopleInstallments(String(ob.installments)); setPeopleError("");
+    setConfirmDeleteObligation(false); setPeopleAccount(ob.accountId);
+    const when = new Date(ob.createdAt);
+    setPeopleDate(localDateText(when)); setPeopleTime(ob.hasTime ? localTimeText(when) : "");
+    setModal("people");
+  };
+  const handleSaveObligation = () => {
+    const amountCents = parseAmountToCents(peopleAmount);
+    if (!personName.trim()) return setPeopleError(t.invalidPerson);
+    if (amountCents === null) return setPeopleError(t.invalidAmount);
+    const when = parseDateTimeText(peopleDate, peopleTime);
+    if (!when) return setPeopleError(t.invalidDate);
+    if (peopleDue && !parseDateTimeText(peopleDue, "")) return setPeopleError(t.invalidDate);
+    const installments = Math.max(1, Math.min(48, Math.round(Number(peopleInstallments) || 1)));
+    if (editingObligationId) {
+      const original = obligationsRef.current.find((ob) => ob.id === editingObligationId);
+      const dataNow = currentData();
+      const next = editObligation(dataNow, editingObligationId, {
+        person: personName, principalCents: amountCents, accountId: peopleAccount,
+        accountName: walletLabel(peopleAccount), description: peopleDescription,
+        dueDate: peopleDue || null, installments, createdAt: when.iso, hasTime: when.hasTime,
+      }, new Date(), original ? walletLabel(original.accountId) : null);
+      if (next === dataNow && original && (original.principalCents !== amountCents || original.person !== personName.trim() || original.accountId !== peopleAccount)) {
+        // editObligation recusa principal menor que o ja baixado.
+        return setPeopleError(t.invalidObligationAmount);
+      }
+      applyData(next);
+    } else {
+      const ob = makeObligation({ kind: peopleKind, person: personName, principalCents: amountCents,
+        accountId: peopleAccount, description: peopleDescription, dueDate: peopleDue || null,
+        installments, now: new Date(when.iso), hasTime: when.hasTime });
+      applyData({ ...currentData(), obligations: [ob, ...obligationsRef.current] });
+    }
+    setPeopleError(""); setModal(null);
+  };
+  const handleDeleteObligation = () => {
+    if (!editingObligationId) return;
+    applyData(deleteObligation(currentData(), editingObligationId));
+    setEditingObligationId(null); setConfirmDeleteObligation(false); setModal(null);
+  };
+  const openObligationMovement = (ob: Obligation, kind: ObligationMovementKind) => {
+    const now = new Date();
+    setMovementTarget({ obligationId: ob.id, kind, editingId: null });
+    setMvAmount(""); setMvInterest(""); setMvDescription(""); setMvError("");
+    setMvAccount(ob.accountId);
+    setMvDate(localDateText(now)); setMvTime(localTimeText(now));
+    setModal("peopleMovement");
+  };
+  const openEditObligationMovement = (om: ObligationMovement) => {
+    setMovementTarget({ obligationId: om.obligationId, kind: om.kind, editingId: om.id });
+    setMvAmount((om.amountCents / 100).toFixed(2));
+    setMvInterest(om.interestCents > 0 ? (om.interestCents / 100).toFixed(2) : "");
+    setMvDescription(om.description); setMvError(""); setMvAccount(om.accountId);
+    const when = new Date(om.createdAt);
+    setMvDate(localDateText(when)); setMvTime(om.hasTime ? localTimeText(when) : "");
+    setModal("peopleMovement");
+  };
+  const movementSummary = movementTarget
+    ? peopleSummaries.find((row) => row.obligation.id === movementTarget.obligationId)
+    : undefined;
+  const handleSaveObligationMovement = () => {
+    if (!movementTarget || !movementSummary) return;
+    const amountCents = parseAmountToCents(mvAmount);
+    if (amountCents === null) return setMvError(t.invalidAmount);
+    const interestCents = mvInterest.trim() ? parseAmountToCents(mvInterest) : 0;
+    if (interestCents === null) return setMvError(t.invalidAmount);
+    const when = parseDateTimeText(mvDate, mvTime);
+    if (!when) return setMvError(t.invalidDate);
+    // Cabe no saldo? Ao editar, o proprio movimento sai da conta.
+    const without = movementTarget.editingId
+      ? { obligations: obligationsRef.current, obligationMovements: obligationMovementsRef.current.filter((mv) => mv.id !== movementTarget.editingId) }
+      : { obligations: obligationsRef.current, obligationMovements: obligationMovementsRef.current };
+    const fitSummary = obligationSummaries(without).find((row) => row.obligation.id === movementTarget.obligationId);
+    if (!fitSummary || !obligationMovementFits(fitSummary, movementTarget.kind, amountCents)) {
+      return setMvError(t.invalidObligationAmount);
+    }
+    if (movementTarget.editingId) {
+      const original = obligationMovementsRef.current.find((mv) => mv.id === movementTarget.editingId);
+      applyData(editObligationMovement(currentData(), movementTarget.editingId, {
+        accountId: mvAccount, accountName: walletLabel(mvAccount), amountCents,
+        interestCents, description: mvDescription, createdAt: when.iso, hasTime: when.hasTime,
+        interestLabel: t.interest.replace(/ \(.*\)$/, ""),
+      }, new Date(), original ? walletLabel(original.accountId) : null));
+    } else {
+      applyData(addObligationMovement(currentData(), {
+        obligationId: movementTarget.obligationId, kind: movementTarget.kind,
+        accountId: mvAccount, amountCents, interestCents, description: mvDescription,
+        now: new Date(when.iso), hasTime: when.hasTime,
+        interestLabel: t.interest.replace(/ \(.*\)$/, ""),
+      }));
+    }
+    setMvError(""); setMovementTarget(null); setModal(null);
+  };
+  const handleDeleteObligationMovement = (id: string) => {
+    applyData(deleteObligationMovement(currentData(), id));
+    setMovementTarget(null); setModal(null);
   };
 
   const handleSyncNow = useCallback(async (): Promise<boolean> => {
@@ -1493,6 +1700,28 @@ export default function Index() {
     if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime) lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
     return lines;
   };
+  const obligationRevisionLines = (revision: Obligation["revisions"][number]): string[] => {
+    const { before, after } = revision; const lines: string[] = [];
+    if (before.person !== after.person) lines.push(`${t.person}: ${before.person} → ${after.person}`);
+    if (before.principalCents !== after.principalCents) lines.push(`${t.amount}: ${formatMoney(before.principalCents, language)} → ${formatMoney(after.principalCents, language)}`);
+    if (before.accountId !== after.accountId) lines.push(`${t.account}: ${before.accountName ?? walletLabel(before.accountId)} → ${after.accountName ?? walletLabel(after.accountId)}`);
+    if (before.dueDate !== after.dueDate) lines.push(`${t.dueDate}: ${before.dueDate ?? "—"} → ${after.dueDate ?? "—"}`);
+    if (before.installments !== after.installments) lines.push(`${t.installments}: ${before.installments}x → ${after.installments}x`);
+    if (before.description !== after.description) lines.push(`${t.description}: ${before.description || "—"} → ${after.description || "—"}`);
+    if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime) lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
+    return lines;
+  };
+  const obligationMovementRevisionLines = (revision: ObligationMovement["revisions"][number]): string[] => {
+    const { before, after } = revision; const lines: string[] = [];
+    if (before.amountCents !== after.amountCents) lines.push(`${t.amount}: ${formatMoney(before.amountCents, language)} → ${formatMoney(after.amountCents, language)}`);
+    if (before.interestCents !== after.interestCents) lines.push(`${t.interest}: ${formatMoney(before.interestCents, language)} → ${formatMoney(after.interestCents, language)}`);
+    if (before.accountId !== after.accountId) lines.push(`${t.account}: ${before.accountName ?? walletLabel(before.accountId)} → ${after.accountName ?? walletLabel(after.accountId)}`);
+    if (before.description !== after.description) lines.push(`${t.description}: ${before.description || "—"} → ${after.description || "—"}`);
+    if (before.createdAt !== after.createdAt || before.hasTime !== after.hasTime) lines.push(`${t.date}: ${formatWhen(before.createdAt, before.hasTime)} → ${formatWhen(after.createdAt, after.hasTime)}`);
+    return lines;
+  };
+  const historyObligation = historyItem?.kind === "obligation" ? obligations.find((ob) => ob.id === historyItem.id) : undefined;
+  const historyObligationMovement = historyItem?.kind === "obmv" ? obligationMovements.find((mv) => mv.id === historyItem.id) : undefined;
   const historyCardMovement = historyItem?.kind === "cardmv" ? cardMovements.find((mv) => mv.id === historyItem.id) : undefined;
   const historyTx = historyItem?.kind === "tx"
     ? transactions.find((tx) => tx.id === historyItem.id)
@@ -1519,6 +1748,35 @@ export default function Index() {
     { id: "dark", label: t.themeDark },
     { id: "system", label: t.themeSystem },
   ];
+
+  const dateField = (label: string, value: string, setter: (v: string) => void) => (
+    <View style={styles.dateField}>
+      <Text style={styles.label}>{label}</Text>
+      {Platform.OS === "web" ? React.createElement("input", {
+        type: "date", value, dir: "ltr", "aria-label": label,
+        onChange: (event: { target: { value: string } }) => setter(event.target.value),
+        style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+      }) : (
+        <TextInput style={[styles.input, styles.dateTimeInput]} value={value} onChangeText={setter}
+          placeholder="AAAA-MM-DD" placeholderTextColor={colors.text}
+          keyboardType="numbers-and-punctuation" accessibilityLabel={label} />
+      )}
+    </View>
+  );
+  const timeField = (label: string, value: string, setter: (v: string) => void) => (
+    <View style={styles.timeField}>
+      <Text style={styles.label}>{label}</Text>
+      {Platform.OS === "web" ? React.createElement("input", {
+        type: "time", value, dir: "ltr", "aria-label": label,
+        onChange: (event: { target: { value: string } }) => setter(event.target.value),
+        style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+      }) : (
+        <TextInput style={[styles.input, styles.dateTimeInput]} value={value} onChangeText={setter}
+          placeholder="HH:MM" placeholderTextColor={colors.text}
+          keyboardType="numbers-and-punctuation" accessibilityLabel={label} />
+      )}
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right", "bottom"]}>
@@ -1559,10 +1817,14 @@ export default function Index() {
           <Text style={styles.balance}>
             {formatMoney(currentBalance, language)}
           </Text>
-          {cardsList.length > 0 && walletFilter === "all" ? (
+          {(cardsList.length > 0 || obligations.length > 0) && walletFilter === "all" ? (
             <>
-              <Text style={styles.totalsLine}>{t.reservedCash}: {formatMoney(cash.reservedCents, language)}</Text>
+              {cash.cardReservedCents > 0 ? <Text style={styles.totalsLine}>{t.reservedCash}: {formatMoney(cash.cardReservedCents, language)}</Text> : null}
+              {cash.heldCents > 0 ? <Text style={styles.totalsLine}>{t.heldMoney}: {formatMoney(cash.heldCents, language)}</Text> : null}
               <Text style={styles.totalsLine}>{t.freeCash}: {formatMoney(cash.freeCents, language)}</Text>
+              {cash.debtCents > 0 ? <Text style={styles.totalsLine}>{t.debts}: {formatMoney(cash.debtCents, language)}</Text> : null}
+              {cash.receivableCents > 0 ? <Text style={styles.totalsLine}>{t.receivables}: {formatMoney(cash.receivableCents, language)}</Text> : null}
+              {cash.toReplaceCents > 0 ? <Text style={[styles.totalsLine, styles.overdueText]}>{t.toReplace}: {formatMoney(cash.toReplaceCents, language)}</Text> : null}
               {cash.investedCents !== 0 ? <Text style={styles.totalsLine}>{t.investedLimit}: {formatMoney(cash.investedCents, language)}</Text> : null}
               {cash.futureCommittedCents > 0 ? <Text style={styles.totalsLine}>{t.futureCommitted}: {formatMoney(cash.futureCommittedCents, language)}</Text> : null}
             </>
@@ -1664,6 +1926,79 @@ export default function Index() {
             ))}
           </View>
         ) : null}
+
+        {/* ── Dinheiro com pessoas: terceiros, dividas, a receber ── */}
+        <View style={[styles.card, styles.homeCard, styles.homeGridCard]}>
+          <Text style={styles.cardTitle}>{t.peopleMoney}</Text>
+          <Text style={styles.txMeta}>{t.peopleMoneyHint}</Text>
+          {obligations.length > 0 ? (
+            <Text style={styles.totalsLine}>
+              {t.heldMoney}: {formatMoney(cash.heldCents, language)} · {t.debts}: {formatMoney(cash.debtCents, language)} · {t.receivables}: {formatMoney(cash.receivableCents, language)}
+              {cash.toReplaceCents > 0 ? ` · ${t.toReplace}: ${formatMoney(cash.toReplaceCents, language)}` : ""}
+            </Text>
+          ) : <Text style={styles.bodyText}>{t.noPeople}</Text>}
+          {peopleSummaries.map((row) => {
+            const ob = row.obligation;
+            return (
+              <View key={ob.id} style={styles.categoryRow}>
+                <View style={styles.categoryHeader}>
+                  <Text style={styles.txDescription}>{ob.person} · {obligationKindLabel(ob.kind)}</Text>
+                  <Text style={styles.txAmount}>{row.settled ? t.settledLabel : formatMoney(row.balanceCents, language)}</Text>
+                </View>
+                <Text style={[styles.txMeta, row.overdue && styles.overdueText]}>
+                  {t.owedBalance}: {formatMoney(row.balanceCents, language)} · {walletLabel(ob.accountId)}
+                  {ob.dueDate ? ` · ${t.dueDate} ${ob.dueDate.split("-").reverse().join("/")}${row.overdue ? ` · ${t.overdue}` : ""}` : ""}
+                  {ob.installments > 1 ? ` · ${ob.installments}x ${formatMoney(row.installmentCents, language)}` : ""}
+                  {ob.kind === "held" && !row.settled ? ` · ${t.presentHeld}: ${formatMoney(row.presentCents, language)}` : ""}
+                  {row.toReplaceCents > 0 ? ` · ${t.toReplace}: ${formatMoney(row.toReplaceCents, language)}` : ""}
+                  {ob.description ? ` · ${ob.description}` : ""}
+                </Text>
+                <View style={styles.chips}>
+                  {!row.settled ? (
+                    <FeedbackPressable style={styles.chip} onPress={() => openObligationMovement(ob, "decrease")} accessibilityRole="button" accessibilityLabel={`${obligationActionLabel(ob.kind, "decrease")}: ${ob.person}`}>
+                      <Text style={styles.btnText}>{obligationActionLabel(ob.kind, "decrease")}</Text>
+                    </FeedbackPressable>
+                  ) : null}
+                  {ob.kind === "held" && row.presentCents > 0 ? (
+                    <FeedbackPressable style={styles.chip} onPress={() => openObligationMovement(ob, "spend")} accessibilityRole="button" accessibilityLabel={`${t.spendHeld}: ${ob.person}`}>
+                      <Text style={styles.btnText}>{t.spendHeld}</Text>
+                    </FeedbackPressable>
+                  ) : null}
+                  {ob.kind === "held" && row.toReplaceCents > 0 ? (
+                    <FeedbackPressable style={styles.chip} onPress={() => openObligationMovement(ob, "replace")} accessibilityRole="button" accessibilityLabel={`${t.replaceHeld}: ${ob.person}`}>
+                      <Text style={styles.btnText}>{t.replaceHeld}</Text>
+                    </FeedbackPressable>
+                  ) : null}
+                  <FeedbackPressable style={styles.chip} onPress={() => openObligationMovement(ob, "increase")} accessibilityRole="button" accessibilityLabel={`${obligationActionLabel(ob.kind, "increase")}: ${ob.person}`}>
+                    <Text style={styles.btnText}>{obligationActionLabel(ob.kind, "increase")}</Text>
+                  </FeedbackPressable>
+                  <FeedbackPressable style={styles.iconBtnSmall} onPress={() => openEditObligation(ob)} accessibilityRole="button" accessibilityLabel={`${t.edit}: ${ob.person}`}>
+                    <ActionIcon name="edit" color={colors.text} size={18} />
+                  </FeedbackPressable>
+                  {ob.revisions.length > 0 ? (
+                    <FeedbackPressable style={styles.iconBtnSmall} onPress={() => { setHistoryItem({ kind: "obligation", id: ob.id }); setModal("history"); }} accessibilityRole="button" accessibilityLabel={t.history}>
+                      <ActionIcon name="history" color={colors.text} size={18} />
+                    </FeedbackPressable>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })}
+          <View style={[styles.chips, { marginTop: 10 }]}>
+            <FeedbackPressable style={styles.chip} onPress={() => openNewObligation("held")} accessibilityRole="button" accessibilityLabel={t.holdForSomeone}>
+              <ActionIcon name="plus" color={colors.text} size={16} />
+              <Text style={styles.btnText}>{t.holdForSomeone}</Text>
+            </FeedbackPressable>
+            <FeedbackPressable style={styles.chip} onPress={() => openNewObligation("debt")} accessibilityRole="button" accessibilityLabel={t.borrowMoney}>
+              <ActionIcon name="plus" color={colors.text} size={16} />
+              <Text style={styles.btnText}>{t.borrowMoney}</Text>
+            </FeedbackPressable>
+            <FeedbackPressable style={styles.chip} onPress={() => openNewObligation("receivable")} accessibilityRole="button" accessibilityLabel={t.lendMoney}>
+              <ActionIcon name="plus" color={colors.text} size={16} />
+              <Text style={styles.btnText}>{t.lendMoney}</Text>
+            </FeedbackPressable>
+          </View>
+        </View>
 
         {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}
         <View style={[styles.card, styles.homeCard, styles.homeGridCard, styles.chartCard]}>
@@ -1877,16 +2212,16 @@ export default function Index() {
               <ActionIcon name="filter" color={filtersOpen ? colors.onPrimary : colors.text} size={18} />
               <Text style={filtersOpen ? styles.btnPrimaryText : styles.btnText}>
                 {t.filters}
-                {[walletFilter, methodFilter, categoryFilter, dayFilter || "all"].filter((f) => f !== "all").length > 0
-                  ? ` · ${[walletFilter, methodFilter, categoryFilter, dayFilter || "all"].filter((f) => f !== "all").length}`
+                {[walletFilter, methodFilter, categoryFilter, typeFilter, dayFilter || "all"].filter((f) => f !== "all").length > 0
+                  ? ` · ${[walletFilter, methodFilter, categoryFilter, typeFilter, dayFilter || "all"].filter((f) => f !== "all").length}`
                   : ""}
               </Text>
               <ActionIcon name={filtersOpen ? "chevronUp" : "chevronDown"} color={filtersOpen ? colors.onPrimary : colors.text} size={16} />
             </FeedbackPressable>
-            {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" || dayFilter !== "" ? (
+            {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" || typeFilter !== "all" || dayFilter !== "" ? (
               <FeedbackPressable
                 style={styles.chip}
-                onPress={() => { setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); setDayFilter(""); }}
+                onPress={() => { setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); setTypeFilter("all"); setDayFilter(""); }}
                 accessibilityRole="button"
                 accessibilityLabel={t.clearFilters}
               >
@@ -1895,18 +2230,35 @@ export default function Index() {
               </FeedbackPressable>
             ) : null}
           </View>
-          {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" || dayFilter !== "" ? (
+          {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" || typeFilter !== "all" || dayFilter !== "" ? (
             <Text style={styles.activeFilters}>
               {[
                 walletFilter !== "all" ? walletLabel(walletFilter) : null,
                 methodFilter !== "all" ? methodLabel(methodFilter) : null,
                 categoryFilter !== "all" ? categoryLabel(categoryFilter) : null,
+                typeFilter !== "all" ? (typeFilter === "people" ? t.peopleFilter : typeFilter === "tx" ? `${t.typeIn}/${t.typeOut}` : typeFilter === "transfer" ? t.transfer : t.creditCards) : null,
                 dayFilter !== "" ? dayFilter.split("-").reverse().join("/") : null,
               ].filter(Boolean).join(" · ")}
             </Text>
           ) : null}
           {filtersOpen ? (
           <View style={styles.filterGroups}>
+            <View style={styles.filterGroup}>
+            <Text style={styles.label}>{t.typeFilter}</Text>
+            <View style={styles.chips}>
+              {([
+                ["all", t.allTypes],
+                ["tx", `${t.typeIn}/${t.typeOut}`],
+                ["people", t.peopleFilter],
+                ["transfer", t.transfer],
+                ["cardmv", t.creditCards],
+              ] as const).map(([value, label]) => (
+                <FeedbackPressable key={value} style={[styles.chip, typeFilter === value && styles.btnPrimary]} onPress={() => setTypeFilter(value)} accessibilityRole="button" accessibilityState={{ selected: typeFilter === value }}>
+                  <Text style={typeFilter === value ? styles.btnPrimaryText : styles.btnText}>{label}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            </View>
             <View style={styles.filterGroup}>
             <Text style={styles.label}>{t.byDay}</Text>
             {Platform.OS === "web" ? React.createElement("input", {
@@ -2006,7 +2358,7 @@ export default function Index() {
         <Text style={styles.sectionTitle}>{t.monthTransactions}</Text>
         {loaded && statementItems.length === 0 ? (
           <Text style={styles.bodyText}>
-            {transactions.length === 0 && transfers.length === 0 && categoryFilter === "all" ? t.empty : t.emptyMonth}
+            {transactions.length === 0 && transfers.length === 0 && obligations.length === 0 && categoryFilter === "all" ? t.empty : t.emptyMonth}
           </Text>
         ) : (
           statementItems.map((item) => item.kind === "tx" ? (
@@ -2067,6 +2419,50 @@ export default function Index() {
                   <FeedbackPressable onPress={() => openEditCardMovement(item.mv)} style={styles.iconBtnSmall} accessibilityLabel={t.edit}><ActionIcon name="edit" color={colors.text} size={18} /></FeedbackPressable>
                   {item.mv.revisions.length > 0 ? <FeedbackPressable onPress={() => { setHistoryItem({ kind: "cardmv", id: item.mv.id }); setModal("history"); }} style={styles.iconBtnSmall} accessibilityLabel={t.history}><ActionIcon name="history" color={colors.text} size={18} /></FeedbackPressable> : null}
                   <FeedbackPressable onPress={() => handleDeleteCardMovement(item.mv.id)} style={styles.iconBtnSmall} accessibilityLabel={t.delete}><ActionIcon name="trash" color={colors.text} size={18} /></FeedbackPressable>
+                </View>
+              </View>
+            </View>
+          ) : item.kind === "obligation" ? (
+            <View key={item.id} style={styles.txRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.txDescription}>
+                  {obligationActionLabel(item.ob.kind, "create")} · {item.ob.person}
+                </Text>
+                <Text style={styles.txMeta}>
+                  {obligationKindLabel(item.ob.kind)} · {walletLabel(item.ob.accountId)} · {formatWhen(item.ob.createdAt, item.ob.hasTime)}
+                  {item.ob.dueDate ? ` · ${t.dueDate} ${item.ob.dueDate.split("-").reverse().join("/")}` : ""}
+                  {item.ob.installments > 1 ? ` · ${item.ob.installments}x` : ""}
+                  {item.ob.description ? ` · ${item.ob.description}` : ""}
+                  {item.ob.revisions.length > 0 ? ` · ${t.edited}` : ""}
+                </Text>
+              </View>
+              <View style={styles.txSide}>
+                <Text style={styles.txAmount}>{obligationPrincipalEffectCents(item.ob) >= 0 ? "+" : "−"} {formatMoney(item.ob.principalCents, language)}</Text>
+                <View style={styles.txActions}>
+                  <FeedbackPressable onPress={() => openEditObligation(item.ob)} style={styles.iconBtnSmall} accessibilityLabel={t.edit}><ActionIcon name="edit" color={colors.text} size={18} /></FeedbackPressable>
+                  {item.ob.revisions.length > 0 ? <FeedbackPressable onPress={() => { setHistoryItem({ kind: "obligation", id: item.ob.id }); setModal("history"); }} style={styles.iconBtnSmall} accessibilityLabel={t.history}><ActionIcon name="history" color={colors.text} size={18} /></FeedbackPressable> : null}
+                </View>
+              </View>
+            </View>
+          ) : item.kind === "obmv" ? (
+            <View key={item.id} style={styles.txRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.txDescription}>
+                  {obligationActionLabel(item.ob.kind, item.om.kind)} · {item.ob.person}
+                </Text>
+                <Text style={styles.txMeta}>
+                  {obligationKindLabel(item.ob.kind)} · {walletLabel(item.om.accountId)} · {formatWhen(item.om.createdAt, item.om.hasTime)}
+                  {item.om.interestCents > 0 ? ` · ${t.interest}: ${formatMoney(item.om.interestCents, language)}` : ""}
+                  {item.om.description ? ` · ${item.om.description}` : ""}
+                  {item.om.revisions.length > 0 ? ` · ${t.edited}` : ""}
+                </Text>
+              </View>
+              <View style={styles.txSide}>
+                <Text style={styles.txAmount}>{item.om.kind === "replace" ? "" : obligationMovementEffectCents(item.ob.kind, item.om) >= 0 ? "+ " : "− "}{formatMoney(item.om.amountCents, language)}</Text>
+                <View style={styles.txActions}>
+                  <FeedbackPressable onPress={() => openEditObligationMovement(item.om)} style={styles.iconBtnSmall} accessibilityLabel={t.edit}><ActionIcon name="edit" color={colors.text} size={18} /></FeedbackPressable>
+                  {item.om.revisions.length > 0 ? <FeedbackPressable onPress={() => { setHistoryItem({ kind: "obmv", id: item.om.id }); setModal("history"); }} style={styles.iconBtnSmall} accessibilityLabel={t.history}><ActionIcon name="history" color={colors.text} size={18} /></FeedbackPressable> : null}
+                  <FeedbackPressable onPress={() => handleDeleteObligationMovement(item.om.id)} style={styles.iconBtnSmall} accessibilityLabel={t.delete}><ActionIcon name="trash" color={colors.text} size={18} /></FeedbackPressable>
                 </View>
               </View>
             </View>
@@ -2441,6 +2837,184 @@ export default function Index() {
         </KeyboardAvoidingView>
       </Modal>
 
+
+      {/* ── Modal: dinheiro com pessoas (criar/editar registro) ── */}
+      <Modal
+        supportedOrientations={["portrait", "landscape"]}
+        visible={modal === "people"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModal(null)}
+      >
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <ScrollView style={styles.sheet} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+            <Text style={styles.sheetTitle}>{editingObligationId ? t.editObligation : obligationActionLabel(peopleKind, "create")}</Text>
+            <Text style={styles.txMeta}>{t.peopleMoneyHint}</Text>
+            <View style={[styles.chips, { marginTop: 10 }]}>
+              {(["held", "debt", "receivable"] as ObligationKind[]).map((kind) => (
+                <FeedbackPressable key={kind} disabled={!!editingObligationId}
+                  style={[styles.chip, peopleKind === kind && styles.btnPrimary]}
+                  onPress={() => setPeopleKind(kind)} accessibilityRole="button"
+                  accessibilityState={{ selected: peopleKind === kind }}>
+                  <Text style={peopleKind === kind ? styles.btnPrimaryText : styles.btnText}>{obligationActionLabel(kind, "create")}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <Text style={styles.label}>{t.person}</Text>
+            <TextInput style={styles.input} value={personName} onChangeText={setPersonName}
+              placeholder={t.personPlaceholder} placeholderTextColor={colors.text} maxLength={60} autoFocus />
+            <Text style={styles.label}>{t.amount}</Text>
+            <TextInput style={styles.input} value={peopleAmount} onChangeText={setPeopleAmount}
+              placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
+            <Text style={styles.label}>{t.account}</Text>
+            <View style={styles.chips}>
+              {walletsList.filter((a) => !a.archived || a.id === peopleAccount).map((option) => (
+                <FeedbackPressable key={option.id} style={[styles.chip, peopleAccount === option.id && styles.btnPrimary]}
+                  onPress={() => setPeopleAccount(option.id)} accessibilityRole="button"
+                  accessibilityState={{ selected: peopleAccount === option.id }}>
+                  <Text style={peopleAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <View style={styles.dateTimeRow}>
+              {dateField(t.dueDate, peopleDue, setPeopleDue)}
+              <View style={styles.timeField}>
+                <Text style={styles.label}>{t.installments}</Text>
+                <TextInput style={[styles.input, styles.dateTimeInput]} value={peopleInstallments}
+                  onChangeText={(v) => setPeopleInstallments(v.replace(/[^0-9]/g, "").slice(0, 2))}
+                  keyboardType="number-pad" accessibilityLabel={t.installments} />
+              </View>
+            </View>
+            <Text style={styles.label}>{t.description}</Text>
+            <TextInput style={styles.input} value={peopleDescription} onChangeText={setPeopleDescription}
+              placeholder={t.descriptionPlaceholder} placeholderTextColor={colors.text} />
+            <View style={styles.dateTimeRow}>
+              {dateField(t.date, peopleDate, setPeopleDate)}
+              {timeField(t.time, peopleTime, setPeopleTime)}
+            </View>
+            {peopleError ? <Text style={styles.error}>{peopleError}</Text> : null}
+            <View style={[styles.row, { marginTop: 14 }]}>
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleSaveObligation}>
+                <Text style={styles.btnPrimaryText}>{editingObligationId ? t.saveChanges : t.save}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setModal(null)}>
+                <Text style={styles.btnText}>{t.cancel}</Text>
+              </FeedbackPressable>
+            </View>
+            {editingObligationId ? (
+              confirmDeleteObligation ? (
+                <View style={styles.categoryDeleteBox}>
+                  <Text style={styles.bodyText}>{t.deleteObligationBody}</Text>
+                  <View style={styles.row}>
+                    <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleDeleteObligation}>
+                      <Text style={styles.btnPrimaryText}>{t.confirmDelete}</Text>
+                    </FeedbackPressable>
+                    <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => setConfirmDeleteObligation(false)}>
+                      <Text style={styles.btnText}>{t.cancel}</Text>
+                    </FeedbackPressable>
+                  </View>
+                </View>
+              ) : (
+                <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
+                  onPress={() => setConfirmDeleteObligation(true)} accessibilityRole="button" accessibilityLabel={t.deleteObligation}>
+                  <ActionIcon name="trash" color={colors.text} />
+                </FeedbackPressable>
+              )
+            ) : null}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* ── Modal: movimento com pessoa (devolver/pagar/receber/usar/repor) ── */}
+      <Modal
+        supportedOrientations={["portrait", "landscape"]}
+        visible={modal === "peopleMovement"}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { setMovementTarget(null); setModal(null); }}
+      >
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+          <ScrollView style={styles.sheet} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+            <Text style={styles.sheetTitle}>
+              {movementTarget && movementSummary ? `${obligationActionLabel(movementSummary.obligation.kind, movementTarget.kind)} · ${movementSummary.obligation.person}` : t.peopleMoney}
+            </Text>
+            {movementSummary ? (
+              <Text style={[styles.txMeta, movementSummary.overdue && styles.overdueText]}>
+                {t.owedBalance}: {formatMoney(movementSummary.balanceCents, language)}
+                {movementSummary.obligation.dueDate ? ` · ${t.dueDate} ${movementSummary.obligation.dueDate.split("-").reverse().join("/")}${movementSummary.overdue ? ` · ${t.overdue}` : ""}` : ""}
+                {movementSummary.toReplaceCents > 0 ? ` · ${t.toReplace}: ${formatMoney(movementSummary.toReplaceCents, language)}` : ""}
+              </Text>
+            ) : null}
+            <Text style={styles.label}>{t.amount}</Text>
+            <TextInput style={styles.input} value={mvAmount} onChangeText={setMvAmount}
+              placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" autoFocus />
+            {movementTarget?.kind === "decrease" && movementSummary && !movementSummary.settled ? (
+              <View style={[styles.chips, { marginTop: 8 }]}>
+                <FeedbackPressable style={styles.chip} accessibilityRole="button" accessibilityLabel={t.settle}
+                  onPress={() => setMvAmount((movementSummary.balanceCents / 100).toFixed(2))}>
+                  <Text style={styles.btnText}>{t.settle} · {formatMoney(movementSummary.balanceCents, language)}</Text>
+                </FeedbackPressable>
+                {movementSummary.obligation.installments > 1 ? (
+                  <FeedbackPressable style={styles.chip} accessibilityRole="button" accessibilityLabel={t.installments}
+                    onPress={() => setMvAmount((Math.min(movementSummary.installmentCents, movementSummary.balanceCents) / 100).toFixed(2))}>
+                    <Text style={styles.btnText}>1/{movementSummary.obligation.installments} · {formatMoney(Math.min(movementSummary.installmentCents, movementSummary.balanceCents), language)}</Text>
+                  </FeedbackPressable>
+                ) : null}
+              </View>
+            ) : null}
+            {movementTarget?.kind === "replace" && movementSummary ? (
+              <View style={[styles.chips, { marginTop: 8 }]}>
+                <FeedbackPressable style={styles.chip} accessibilityRole="button" accessibilityLabel={t.replaceHeld}
+                  onPress={() => setMvAmount((movementSummary.toReplaceCents / 100).toFixed(2))}>
+                  <Text style={styles.btnText}>{t.toReplace} · {formatMoney(movementSummary.toReplaceCents, language)}</Text>
+                </FeedbackPressable>
+              </View>
+            ) : null}
+            {movementTarget?.kind === "decrease" && movementSummary && movementSummary.obligation.kind !== "held" ? (
+              <>
+                <Text style={styles.label}>{t.interest}</Text>
+                <TextInput style={styles.input} value={mvInterest} onChangeText={setMvInterest}
+                  placeholder={t.amountPlaceholder} placeholderTextColor={colors.text} keyboardType="decimal-pad" />
+                <Text style={styles.txMeta}>{t.interestHint}</Text>
+              </>
+            ) : null}
+            <Text style={styles.label}>{t.account}</Text>
+            <View style={styles.chips}>
+              {walletsList.filter((a) => !a.archived || a.id === mvAccount).map((option) => (
+                <FeedbackPressable key={option.id} style={[styles.chip, mvAccount === option.id && styles.btnPrimary]}
+                  onPress={() => setMvAccount(option.id)} accessibilityRole="button"
+                  accessibilityState={{ selected: mvAccount === option.id }}>
+                  <Text style={mvAccount === option.id ? styles.btnPrimaryText : styles.btnText}>{walletLabel(option)}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+            <Text style={styles.label}>{t.description}</Text>
+            <TextInput style={styles.input} value={mvDescription} onChangeText={setMvDescription}
+              placeholder={t.descriptionPlaceholder} placeholderTextColor={colors.text} />
+            <View style={styles.dateTimeRow}>
+              {dateField(t.date, mvDate, setMvDate)}
+              {timeField(t.time, mvTime, setMvTime)}
+            </View>
+            {mvError ? <Text style={styles.error}>{mvError}</Text> : null}
+            <View style={[styles.row, { marginTop: 14 }]}>
+              <FeedbackPressable style={[styles.btn, styles.btnPrimary, styles.flexBtn]} onPress={handleSaveObligationMovement}>
+                <Text style={styles.btnPrimaryText}>{movementTarget?.editingId ? t.saveChanges : t.save}</Text>
+              </FeedbackPressable>
+              <FeedbackPressable style={[styles.btn, styles.flexBtn]} onPress={() => { setMovementTarget(null); setModal(null); }}>
+                <Text style={styles.btnText}>{t.cancel}</Text>
+              </FeedbackPressable>
+            </View>
+            {movementTarget?.editingId ? (
+              <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]}
+                onPress={() => handleDeleteObligationMovement(movementTarget.editingId as string)}
+                accessibilityRole="button" accessibilityLabel={t.delete}>
+                <ActionIcon name="trash" color={colors.text} />
+              </FeedbackPressable>
+            ) : null}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {/* ── Modal: histórico de edições ── */}
       <Modal
         supportedOrientations={["portrait", "landscape"]}
@@ -2469,6 +3043,26 @@ export default function Index() {
                     <Text style={styles.txMeta}>{formatEditedAt(revision.editedAt)}</Text>
                     {cardMovementRevisionLines(revision).map((line, i) => (
                       <Text key={i} style={styles.bodyText}>{line}</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {(historyObligation?.revisions ?? []).map((revision, index) => (
+                <View key={`ob-${revision.editedAt}-${index}`} style={styles.categoryManageRow}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
+                    {obligationRevisionLines(revision).map((line, i) => (
+                      <Text key={i} style={styles.txMeta}>{line}</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {(historyObligationMovement?.revisions ?? []).map((revision, index) => (
+                <View key={`obmv-${revision.editedAt}-${index}`} style={styles.categoryManageRow}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.txDescription}>{formatEditedAt(revision.editedAt)}</Text>
+                    {obligationMovementRevisionLines(revision).map((line, i) => (
+                      <Text key={i} style={styles.txMeta}>{line}</Text>
                     ))}
                   </View>
                 </View>
@@ -4028,6 +4622,7 @@ function makeStyles(
     dateTimeInput: { textAlign: "center", paddingHorizontal: 4 },
     menuBtn: { marginTop: 8 },
     error: { ...font, color: C.danger, fontSize: 13, marginTop: 12 },
+    overdueText: { color: C.danger, fontWeight: "700" },
     sheetScroll: { flexShrink: 1, width: "100%", maxWidth: "100%", minWidth: 0 },
     categoryManageRow: {
       flexDirection: "row",

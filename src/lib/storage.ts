@@ -20,10 +20,12 @@ const METHODS_KEY = "@cash-commit/methods:v1";
 const RESET_KEY = "@cash-commit/reset-at:v1";
 const CARDS_KEY = "@cash-commit/credit-cards:v1";
 const CARD_MOVEMENTS_KEY = "@cash-commit/card-movements:v1";
+const OBLIGATIONS_KEY = "@cash-commit/obligations:v1";
+const OBLIGATION_MOVEMENTS_KEY = "@cash-commit/obligation-movements:v1";
 
 export async function loadCashData(): Promise<Required<CashData>> {
   try {
-    const [rawTx, rawCat, rawWallets, rawTransfers, rawAccounts, rawMethods, rawReset, rawCards, rawCardMovements] = await Promise.all([
+    const [rawTx, rawCat, rawWallets, rawTransfers, rawAccounts, rawMethods, rawReset, rawCards, rawCardMovements, rawObligations, rawObligationMovements] = await Promise.all([
       AsyncStorage.getItem(TRANSACTIONS_KEY),
       AsyncStorage.getItem(CATEGORIES_KEY),
       AsyncStorage.getItem(WALLETS_KEY),
@@ -33,6 +35,8 @@ export async function loadCashData(): Promise<Required<CashData>> {
       AsyncStorage.getItem(RESET_KEY),
       AsyncStorage.getItem(CARDS_KEY),
       AsyncStorage.getItem(CARD_MOVEMENTS_KEY),
+      AsyncStorage.getItem(OBLIGATIONS_KEY),
+      AsyncStorage.getItem(OBLIGATION_MOVEMENTS_KEY),
     ]);
     return sanitizeCashData({
       version: 1,
@@ -45,6 +49,8 @@ export async function loadCashData(): Promise<Required<CashData>> {
       resetAt: rawReset ? JSON.parse(rawReset) : undefined,
       creditCards: rawCards ? JSON.parse(rawCards) : undefined,
       cardMovements: rawCardMovements ? JSON.parse(rawCardMovements) : undefined,
+      obligations: rawObligations ? JSON.parse(rawObligations) : undefined,
+      obligationMovements: rawObligationMovements ? JSON.parse(rawObligationMovements) : undefined,
     });
   } catch {
     return sanitizeCashData(null);
@@ -63,6 +69,8 @@ export async function saveCashData(data: Required<CashData>): Promise<void> {
     [RESET_KEY, JSON.stringify(clean.resetAt)],
     [CARDS_KEY, JSON.stringify(clean.creditCards)],
     [CARD_MOVEMENTS_KEY, JSON.stringify(clean.cardMovements)],
+    [OBLIGATIONS_KEY, JSON.stringify(clean.obligations)],
+    [OBLIGATION_MOVEMENTS_KEY, JSON.stringify(clean.obligationMovements)],
   ]).catch(() => {});
 }
 

@@ -86,9 +86,9 @@ test("extrato acessivel e completo, com filtros", () => {
     assert.ok(statement.includes(kept), `sumiu do extrato: ${kept}`);
   }
   // Lancamento, transferencia e movimento de cartao (fatura/aplicacao).
-  assert.equal((statement.match(/<ActionIcon name="edit"/g) || []).length, 3);
-  assert.equal((statement.match(/<ActionIcon name="trash"/g) || []).length, 3);
-  assert.equal((statement.match(/<ActionIcon name="history"/g) || []).length, 3);
+  assert.equal((statement.match(/<ActionIcon name="edit"/g) || []).length, 5); // tx, cartao, registro, movimento, transferencia
+  assert.equal((statement.match(/<ActionIcon name="trash"/g) || []).length, 4); // registro apaga na folha de edicao, com confirmacao
+  assert.equal((statement.match(/<ActionIcon name="history"/g) || []).length, 5);
   // Extrato nos 7 idiomas.
   const count = (i18n.match(/^\s+statement:/gm) || []).length;
   assert.equal(count, 7, `statement em ${count} idiomas`);
@@ -140,7 +140,7 @@ test("voltar do extrato retorna a inicial com porcentagens", () => {
   // Abrir o extrato guarda mes e filtros da inicial; voltar
   // restaura todos, para filtro do extrato nao esvaziar a
   // inicial (forma/categoria so existem no extrato).
-  assert.match(index, /homeReturnRef\.current = \{\s*monthOffset,\s*walletFilter,\s*methodFilter,\s*categoryFilter,\s*dayFilter,\s*\}/);
+  assert.match(index, /homeReturnRef\.current = \{\s*monthOffset,\s*walletFilter,\s*methodFilter,\s*categoryFilter,\s*dayFilter,\s*typeFilter,\s*\}/);
   for (const restore of [
     "setMonthOffset(saved.monthOffset)",
     "setWalletFilter(saved.walletFilter)",
