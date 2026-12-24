@@ -21,6 +21,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
   type PressableProps,
   type StyleProp,
@@ -364,9 +365,14 @@ export default function Index() {
   const { language, preference: languagePreference, setPreference, t } =
     useI18n();
   const { signedIn, username, profile, client, ready, logout, language: stoicLanguage } = useStoic();
+  // Landscape (iPhone girado, 844x390): layout em colunas
+  // aproveitando a largura; retrato continua como estava.
+  const { width: windowWidth, height: windowHeight } =
+    useWindowDimensions();
+  const landscape = windowWidth > windowHeight;
   const styles = useMemo(
-    () => makeStyles(colors, fontFamily),
-    [colors, fontFamily],
+    () => makeStyles(colors, fontFamily, landscape),
+    [colors, fontFamily, landscape],
   );
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -381,11 +387,24 @@ export default function Index() {
   const [walletFilter, setWalletFilter] = useState<string | "all">("all");
   const [methodFilter, setMethodFilter] = useState<string | "all">("all");
   const [categoryFilter, setCategoryFilter] = useState<string | "all">("all");
+  // Filtro por dia do extrato: "" = todos os dias do mes.
+  const [dayFilter, setDayFilter] = useState("");
+  const pickDayFilter = useCallback((value: string) => {
+    setDayFilter(value);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (m) {
+      const now = new Date();
+      const offset =
+        (Number(m[1]) - now.getFullYear()) * 12 +
+        (Number(m[2]) - 1 - now.getMonth());
+      if (offset <= 0) setMonthOffset(offset);
+    }
+  }, []);
   // Extrato em tela propria; a inicial rola naturalmente para
   // cada cartao ter o tamanho necessario, sem espremer.
   const [screen, setScreen] = useState<"home" | "statement">("home");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const chartHeight = 96;
+  const chartHeight = landscape ? 72 : 96;
   const [loaded, setLoaded] = useState(false);
   // 0 = mes atual, -1 = mes passado... (nunca futuro)
   const [monthOffset, setMonthOffset] = useState(0);
@@ -418,6 +437,7 @@ export default function Index() {
     walletFilter: string | "all";
     methodFilter: string | "all";
     categoryFilter: string | "all";
+    dayFilter: string;
   } | null>(null);
   const screenRef = useRef(screen);
   screenRef.current = screen;
@@ -428,6 +448,7 @@ export default function Index() {
       setWalletFilter(saved.walletFilter);
       setMethodFilter(saved.methodFilter);
       setCategoryFilter(saved.categoryFilter);
+      setDayFilter(saved.dayFilter);
     }
     homeReturnRef.current = null;
     setScreen("home");
@@ -438,6 +459,7 @@ export default function Index() {
       walletFilter,
       methodFilter,
       categoryFilter,
+      dayFilter,
     };
     setScreen("statement");
     if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -447,7 +469,7 @@ export default function Index() {
         window.location.href,
       );
     }
-  }, [monthOffset, walletFilter, methodFilter, categoryFilter]);
+  }, [monthOffset, walletFilter, methodFilter, categoryFilter, dayFilter]);
   const closeStatement = useCallback(() => {
     restoreHome();
     if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -475,13 +497,14 @@ export default function Index() {
           walletFilter,
           methodFilter,
           categoryFilter,
+          dayFilter,
         };
         setScreen("statement");
       }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [restoreHome, monthOffset, walletFilter, methodFilter, categoryFilter]);
+  }, [restoreHome, monthOffset, walletFilter, methodFilter, categoryFilter, dayFilter]);
   useEffect(() => {
     if (screen !== "statement" || modal) return;
     const subscription = BackHandler.addEventListener(
@@ -741,9 +764,14 @@ export default function Index() {
         ...monthItems,
         ...monthCardMovements.map((mv) => ({ kind: "cardmv" as const, createdAt: mv.createdAt, id: mv.id, mv })),
       ].sort((a, b) => a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt));
-      return categoryFilter === "all" ? all : all.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter);
+      const byCategory = categoryFilter === "all" ? all : all.filter((item) => item.kind === "tx" && item.tx.category === categoryFilter);
+      // Filtro por dia combinado com mes/conta/forma/categoria:
+      // so o dia escolhido, no fuso do aparelho.
+      return /^\d{4}-\d{2}-\d{2}$/.test(dayFilter)
+        ? byCategory.filter((item) => localDateText(new Date(item.createdAt)) === dayFilter)
+        : byCategory;
     },
-    [monthItems, monthCardMovements, categoryFilter],
+    [monthItems, monthCardMovements, categoryFilter, dayFilter],
   );
   const activeWallets = walletsList.filter((w) => !w.archived);
   const activeMethods = methodsList.filter((m) => !m.archived && activeWallets.some((a) => a.id === m.accountId));
@@ -1524,8 +1552,9 @@ export default function Index() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+        <View style={styles.homeGrid}>
         {/* ── Saldo atual + balanco do mes ── */}
-        <View style={[styles.card, styles.homeCard]}>
+        <View style={[styles.card, styles.homeCard, styles.homeGridCard]}>
           <Text style={styles.cardTitle}>{walletFilter === "all" ? t.totalCash : walletLabel(walletFilter)}</Text>
           <Text style={styles.balance}>
             {formatMoney(currentBalance, language)}
@@ -1616,7 +1645,7 @@ export default function Index() {
         </View>
 
         {cardSummaries.length > 0 ? (
-          <View style={[styles.card, styles.homeCard]}>
+          <View style={[styles.card, styles.homeCard, styles.homeGridCard]}>
             <Text style={styles.cardTitle}>{t.creditCards}</Text>
             {cardSummaries.map((cs) => (
               <View key={cs.card.id} style={styles.categoryRow}>
@@ -1637,7 +1666,7 @@ export default function Index() {
         ) : null}
 
         {/* ── Grafico: entradas x saidas dos ultimos 6 meses ── */}
-        <View style={[styles.card, styles.homeCard, styles.chartCard]}>
+        <View style={[styles.card, styles.homeCard, styles.homeGridCard, styles.chartCard]}>
           <View style={styles.chartHeader}>
             <Text style={[styles.cardTitle, styles.chartTitle]}>{t.chartTitle}</Text>
             <Text style={styles.chartLegend}>■ {t.monthIn} · □ {t.monthOut}</Text>
@@ -1681,7 +1710,7 @@ export default function Index() {
           </View>
         </View>
 
-        <View style={[styles.card, styles.homeCard, styles.categoryCard]}>
+        <View style={[styles.card, styles.homeCard, styles.homeGridCard, styles.categoryCard]}>
             <Text style={styles.cardTitle}>
               {t.byCategory} · {monthName}
             </Text>
@@ -1726,7 +1755,7 @@ export default function Index() {
 
         {/* ── Conflito de sync ── */}
         {conflict ? (
-          <View style={[styles.card, styles.homeCard]}>
+          <View style={[styles.card, styles.homeCard, styles.homeGridCardWide]}>
             <Text style={styles.cardTitle}>{t.conflictTitle}</Text>
             <Text style={styles.bodyText}>{t.conflictBody}</Text>
             <View style={styles.row}>
@@ -1745,6 +1774,7 @@ export default function Index() {
             </View>
           </View>
         ) : null}
+        </View>
         </ScrollView>
 
           {/* ── Rodape fixo: Extrato + botao grande + ── */}
@@ -1847,16 +1877,16 @@ export default function Index() {
               <ActionIcon name="filter" color={filtersOpen ? colors.onPrimary : colors.text} size={18} />
               <Text style={filtersOpen ? styles.btnPrimaryText : styles.btnText}>
                 {t.filters}
-                {[walletFilter, methodFilter, categoryFilter].filter((f) => f !== "all").length > 0
-                  ? ` · ${[walletFilter, methodFilter, categoryFilter].filter((f) => f !== "all").length}`
+                {[walletFilter, methodFilter, categoryFilter, dayFilter || "all"].filter((f) => f !== "all").length > 0
+                  ? ` · ${[walletFilter, methodFilter, categoryFilter, dayFilter || "all"].filter((f) => f !== "all").length}`
                   : ""}
               </Text>
               <ActionIcon name={filtersOpen ? "chevronUp" : "chevronDown"} color={filtersOpen ? colors.onPrimary : colors.text} size={16} />
             </FeedbackPressable>
-            {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" ? (
+            {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" || dayFilter !== "" ? (
               <FeedbackPressable
                 style={styles.chip}
-                onPress={() => { setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); }}
+                onPress={() => { setWalletFilter("all"); setMethodFilter("all"); setCategoryFilter("all"); setDayFilter(""); }}
                 accessibilityRole="button"
                 accessibilityLabel={t.clearFilters}
               >
@@ -1865,17 +1895,50 @@ export default function Index() {
               </FeedbackPressable>
             ) : null}
           </View>
-          {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" ? (
+          {walletFilter !== "all" || methodFilter !== "all" || categoryFilter !== "all" || dayFilter !== "" ? (
             <Text style={styles.activeFilters}>
               {[
                 walletFilter !== "all" ? walletLabel(walletFilter) : null,
                 methodFilter !== "all" ? methodLabel(methodFilter) : null,
                 categoryFilter !== "all" ? categoryLabel(categoryFilter) : null,
+                dayFilter !== "" ? dayFilter.split("-").reverse().join("/") : null,
               ].filter(Boolean).join(" · ")}
             </Text>
           ) : null}
           {filtersOpen ? (
-          <>
+          <View style={styles.filterGroups}>
+            <View style={styles.filterGroup}>
+            <Text style={styles.label}>{t.byDay}</Text>
+            {Platform.OS === "web" ? React.createElement("input", {
+              type: "date",
+              value: dayFilter,
+              dir: "ltr",
+              "aria-label": t.byDay,
+              onChange: (event: { target: { value: string } }) => pickDayFilter(event.target.value),
+              style: { width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box", appearance: "none", WebkitAppearance: "none", overflow: "hidden", textAlign: "center", fontFamily, fontSize: 15, padding: "10px 4px", color: colors.text, backgroundColor: colors.background, border: `1px solid ${colors.text}`, borderRadius: 6 },
+            }) : (
+              <TextInput
+                style={[styles.input, styles.dateTimeInput]}
+                value={dayFilter}
+                onChangeText={pickDayFilter}
+                placeholder="AAAA-MM-DD"
+                placeholderTextColor={colors.text}
+                keyboardType="numbers-and-punctuation"
+                accessibilityLabel={t.byDay}
+              />
+            )}
+            <View style={[styles.chips, { marginTop: 8 }]}>
+              <FeedbackPressable
+                style={[styles.chip, dayFilter === "" && styles.btnPrimary]}
+                onPress={() => setDayFilter("")}
+                accessibilityRole="button"
+                accessibilityState={{ selected: dayFilter === "" }}
+              >
+                <Text style={dayFilter === "" ? styles.btnPrimaryText : styles.btnText}>{t.allDays}</Text>
+              </FeedbackPressable>
+            </View>
+            </View>
+            <View style={styles.filterGroup}>
             <Text style={styles.label}>{t.byAccount}</Text>
             <View style={styles.chips}>
               <FeedbackPressable
@@ -1900,8 +1963,9 @@ export default function Index() {
                 </FeedbackPressable>
               ))}
             </View>
+            </View>
             {methodsList.length > 0 ? (
-              <>
+              <View style={styles.filterGroup}>
                 <Text style={styles.label}>{t.methods}</Text>
                 <View style={styles.chips}>
                   <FeedbackPressable style={[styles.chip, methodFilter === "all" && styles.btnPrimary]} onPress={() => setMethodFilter("all")} accessibilityRole="button" accessibilityState={{ selected: methodFilter === "all" }}>
@@ -1913,8 +1977,9 @@ export default function Index() {
                     </FeedbackPressable>
                   ))}
                 </View>
-              </>
+              </View>
             ) : null}
+            <View style={styles.filterGroup}>
             <Text style={styles.label}>{t.category}</Text>
             <View style={styles.chips}>
               <FeedbackPressable style={[styles.chip, categoryFilter === "all" && styles.btnPrimary]} onPress={() => setCategoryFilter("all")} accessibilityRole="button" accessibilityState={{ selected: categoryFilter === "all" }}>
@@ -1932,7 +1997,8 @@ export default function Index() {
                 </FeedbackPressable>
               ))}
             </View>
-          </>
+            </View>
+          </View>
           ) : null}
           </View>
 
@@ -2053,6 +2119,7 @@ export default function Index() {
 
       {/* ── Modal: comitar movimentacao ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "commit"}
         transparent
         animationType="fade"
@@ -2376,6 +2443,7 @@ export default function Index() {
 
       {/* ── Modal: histórico de edições ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "history"}
         transparent
         animationType="fade"
@@ -2430,6 +2498,7 @@ export default function Index() {
 
       {/* ── Modal: gerenciar categorias ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "categories"}
         transparent
         animationType="fade"
@@ -2622,6 +2691,7 @@ export default function Index() {
 
       {/* ── Modal: contas (saldo) e formas de pagamento (ligadas) ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "wallets"}
         transparent
         animationType="fade"
@@ -2967,6 +3037,7 @@ export default function Index() {
           Idioma, tema e reset moram em Configuracoes; o idioma
           abre popup proprio por cima do menu. ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "menu"}
         transparent
         animationType="fade"
@@ -2983,6 +3054,7 @@ export default function Index() {
             accessibilityLabel={t.close}
           />
           <View style={styles.sheet}>
+            <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
             {menuView === "main" ? (
               <>
                 <Text style={styles.sheetTitle}>{t.menu}</Text>
@@ -3119,6 +3191,7 @@ export default function Index() {
             >
               <ActionIcon name="close" color={colors.text} />
             </FeedbackPressable>
+            </ScrollView>
           </View>
 
           {/* Popup de idiomas por cima do menu: fechar sem tocar
@@ -3193,6 +3266,7 @@ export default function Index() {
 
       {/* ── Modal: exportar caixa de um periodo (CSV) ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "export"}
         transparent
         animationType="fade"
@@ -3273,6 +3347,7 @@ export default function Index() {
 
       {/* ── Modal: resetar o Cash Commit ── */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={modal === "reset"}
         transparent
         animationType="fade"
@@ -3282,7 +3357,7 @@ export default function Index() {
           style={styles.backdrop}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <View style={styles.sheet}>
+          <ScrollView style={styles.sheet} contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
             <Text style={styles.sheetTitle}>{t.reset}</Text>
             <Text style={styles.bodyText}>{t.resetBody}</Text>
             <FeedbackPressable style={[styles.btn, styles.menuBtn, styles.iconBtnWide]} onPress={handleExportBackup} accessibilityRole="button" accessibilityLabel={t.exportBackup}>
@@ -3319,7 +3394,7 @@ export default function Index() {
                 <Text style={styles.btnText}>{t.cancel}</Text>
               </FeedbackPressable>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
 
@@ -3328,6 +3403,7 @@ export default function Index() {
           excluir conta), sincronizar, sair e Feedback no fim.
           Fora da conta: entrar/criar com a chave + Feedback. */}
       <Modal
+        supportedOrientations={["portrait", "landscape"]}
         visible={stoicOpen}
         animationType="slide"
         onRequestClose={() => setStoicOpen(false)}
@@ -3420,17 +3496,25 @@ export default function Index() {
   );
 }
 
-function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
+function makeStyles(
+  C: ThemeColors,
+  fontFamily: string | undefined,
+  landscape: boolean,
+) {
   const font = { fontFamily } as const;
+  // Retrato: coluna de ate 640 como sempre. Landscape: conteudo
+  // largo em colunas, sem espremer nem cortar nas laterais.
+  const contentMax = landscape ? 1100 : 640;
+  const sheetMax = landscape ? 760 : 520;
   return StyleSheet.create({
     safe: { flex: 1, width: "100%", maxWidth: "100%", backgroundColor: C.background },
     scroll: { flex: 1 },
     scrollContent: {
-      padding: 16,
-      paddingTop: 16,
-      paddingBottom: 60,
+      padding: landscape ? 12 : 16,
+      paddingTop: landscape ? 12 : 16,
+      paddingBottom: landscape ? 32 : 60,
       width: "100%",
-      maxWidth: 640,
+      maxWidth: contentMax,
       minWidth: 0,
       alignSelf: "center",
     },
@@ -3450,10 +3534,35 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
       flexGrow: 1,
       alignItems: "center",
-      padding: 16,
+      padding: landscape ? 12 : 16,
       paddingBottom: 6,
     },
-    homeCard: { padding: 16, marginBottom: 12, width: "100%", maxWidth: 640, minWidth: 0 },
+    // Inicial: retrato em coluna; landscape em duas colunas
+    // (caixa/contas e grafico lado a lado, categorias ao lado),
+    // cada cartao com altura natural e respiro entre eles.
+    homeGrid: landscape
+      ? {
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 12,
+          alignItems: "stretch",
+          width: "100%",
+          maxWidth: contentMax,
+          minWidth: 0,
+        }
+      : {
+          flexDirection: "column",
+          alignItems: "center",
+          width: "100%",
+          minWidth: 0,
+        },
+    homeGridCard: landscape
+      ? { flexBasis: "48%", flexGrow: 1, marginBottom: 0 }
+      : {},
+    homeGridCardWide: landscape
+      ? { flexBasis: "100%", flexGrow: 1, marginBottom: 0 }
+      : {},
+    homeCard: { padding: 16, marginBottom: 12, width: "100%", maxWidth: contentMax, minWidth: 0 },
     chartCard: { overflow: "hidden" },
     categoryCard: { marginBottom: 12 },
     categoryList: { width: "100%", maxWidth: "100%", minWidth: 0 },
@@ -3462,18 +3571,18 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       gap: 10,
       flexShrink: 0,
       width: "100%",
-      maxWidth: 640,
+      maxWidth: contentMax,
       alignSelf: "center",
       minWidth: 0,
       paddingHorizontal: 16,
       paddingTop: 6,
-      paddingBottom: 12,
+      paddingBottom: landscape ? 8 : 12,
       backgroundColor: C.background,
     },
     statementBtn: {
       flex: 1,
       minWidth: 0,
-      height: 64,
+      height: landscape ? 52 : 64,
       borderWidth: 1,
       borderColor: C.border,
       backgroundColor: C.surface,
@@ -3496,10 +3605,10 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       alignItems: "center",
       gap: 12,
       width: "100%",
-      maxWidth: 640,
+      maxWidth: contentMax,
       alignSelf: "center",
       paddingHorizontal: 16,
-      paddingTop: 12,
+      paddingTop: landscape ? 8 : 12,
       minWidth: 0,
     },
     statementTitle: {
@@ -3522,6 +3631,21 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       minWidth: 0,
     },
     filterToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
+    // Filtros do extrato: retrato empilhado; landscape em
+    // colunas (conta, forma, categoria) sem tomar a tela.
+    filterGroups: landscape
+      ? {
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 12,
+          width: "100%",
+          maxWidth: "100%",
+          minWidth: 0,
+        }
+      : { width: "100%", maxWidth: "100%", minWidth: 0 },
+    filterGroup: landscape
+      ? { flexBasis: "23%", flexGrow: 1, minWidth: 170, maxWidth: "100%" }
+      : { width: "100%", maxWidth: "100%", minWidth: 0 },
     activeFilters: {
       ...font,
       fontSize: 12,
@@ -3542,13 +3666,13 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       alignItems: "center",
       width: "100%",
       minWidth: 0,
-      maxWidth: 640,
+      maxWidth: contentMax,
       alignSelf: "center",
-      paddingVertical: 8,
+      paddingVertical: landscape ? 4 : 8,
       gap: 12,
     },
-    h1: { ...font, fontSize: 23, color: C.text, flexShrink: 1, minWidth: 0 },
-    subtitle: { ...font, fontSize: 12, color: C.text, marginTop: 2 },
+    h1: { ...font, fontSize: landscape ? 20 : 23, color: C.text, flexShrink: 1, minWidth: 0 },
+    subtitle: { ...font, fontSize: landscape ? 11 : 12, color: C.text, marginTop: 2 },
     // Botao de icone: icone centrado horizontal e verticalmente,
     // area de toque confortavel (44x44).
     iconBtn: {
@@ -3584,7 +3708,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       padding: 18,
       marginBottom: 14,
       width: "100%",
-      maxWidth: 640,
+      maxWidth: contentMax,
       minWidth: 0,
     },
     cardTitle: {
@@ -3595,7 +3719,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       color: C.text,
       marginBottom: 10,
     },
-    balance: { ...font, fontSize: 30, color: C.text, flexShrink: 1, minWidth: 0 },
+    balance: { ...font, fontSize: landscape ? 26 : 30, color: C.text, flexShrink: 1, minWidth: 0 },
     totalsLine: { ...font, fontSize: 13, color: C.text, marginTop: 6 },
     syncLine: { ...font, fontSize: 12, color: C.text, marginTop: 6 },
     monthNav: {
@@ -3677,14 +3801,14 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       backgroundColor: C.primary,
       borderWidth: 1,
       borderColor: C.border,
-      height: 64,
+      height: landscape ? 52 : 64,
       alignItems: "center",
       justifyContent: "center",
     },
     plusBtnPressed: { opacity: 0.8 },
     sectionTitle: {
       width: "100%",
-      maxWidth: 640,
+      maxWidth: contentMax,
       ...font,
       fontSize: 11,
       textTransform: "uppercase",
@@ -3700,10 +3824,10 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       borderColor: C.border,
       backgroundColor: C.surface,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingVertical: landscape ? 8 : 10,
       marginBottom: 8,
       width: "100%",
-      maxWidth: 640,
+      maxWidth: contentMax,
       minWidth: 0,
     },
     txDescription: { ...font, fontSize: 15, color: C.text, flexShrink: 1, minWidth: 0 },
@@ -3718,19 +3842,19 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       backgroundColor: C.overlay,
       alignItems: "center",
       justifyContent: "center",
-      padding: 12,
+      padding: landscape ? 8 : 12,
     },
     sheet: {
       width: "100%",
-      maxWidth: 520,
+      maxWidth: sheetMax,
       minWidth: 0,
       flexShrink: 1,
       alignSelf: "center",
-      maxHeight: "92%",
+      maxHeight: landscape ? "96%" : "92%",
       backgroundColor: C.background,
       borderWidth: 1,
       borderColor: C.border,
-      padding: 16,
+      padding: landscape ? 12 : 16,
     },
     // Conteudo da folha nunca passa da largura da folha: chips
     // quebram de linha e campos encolhem, sem rolagem horizontal.
@@ -3741,7 +3865,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       justifyContent: "center",
       gap: 8,
     },
-    sheetTitle: { ...font, fontSize: 20, color: C.text, marginBottom: 14, flexShrink: 1, minWidth: 0 },
+    sheetTitle: { ...font, fontSize: landscape ? 18 : 20, color: C.text, marginBottom: landscape ? 8 : 14, flexShrink: 1, minWidth: 0 },
     label: {
       ...font,
       flexShrink: 1,
@@ -3750,7 +3874,7 @@ function makeStyles(C: ThemeColors, fontFamily: string | undefined) {
       textTransform: "uppercase",
       letterSpacing: 1.2,
       color: C.text,
-      marginTop: 14,
+      marginTop: landscape ? 10 : 14,
       marginBottom: 8,
     },
     input: {

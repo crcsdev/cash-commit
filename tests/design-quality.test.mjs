@@ -28,7 +28,7 @@ test("grafico com teto e respiro, barra nao sai do cartao", () => {
   assert.match(index, /chartHeight \* 0\.82/);
   assert.match(styleBody("chartBars"), /overflow: "hidden"/);
   assert.match(styleBody("chartCard"), /overflow: "hidden"/);
-  assert.match(index, /chartHeight = 96/);
+  assert.match(index, /chartHeight = landscape \? 72 : 96/);
 });
 
 test("extrato com filtros recolhiveis e limpar facil", () => {

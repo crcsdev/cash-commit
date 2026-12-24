@@ -44,7 +44,7 @@ test("inicial sem extrato, com rolagem natural e rodape fixo", () => {
     assert.ok(home.includes(kept), `sumiu da inicial: ${kept}`);
   }
   // Grafico em altura natural; area segura inferior respeitada.
-  assert.match(index, /chartHeight = 96/);
+  assert.match(index, /chartHeight = landscape \? 72 : 96/);
   assert.doesNotMatch(index, /compactHome|homeCompact|chartHidden/);
   assert.match(index, /edges=\{\["top", "left", "right", "bottom"\]\}/);
   // Botoes de acao nao encolhem para fora da tela.
@@ -105,7 +105,7 @@ test("formulario e paineis cabem na largura estreita", () => {
     "categoryEditBox", "sheet", "sheetContent", "row", "txRow",
   ]) {
     const body = styleBody(style);
-    assert.match(body, /maxWidth: "100%"|maxWidth: (520|640)/, style);
+    assert.match(body, /maxWidth: "100%"|maxWidth: (sheetMax|contentMax)/, style);
     assert.match(body, /minWidth: 0/, style);
   }
   assert.match(styleBody("input"), /width: "100%"/);
@@ -138,7 +138,7 @@ test("voltar do extrato retorna a inicial com porcentagens", () => {
   // Abrir o extrato guarda mes e filtros da inicial; voltar
   // restaura todos, para filtro do extrato nao esvaziar a
   // inicial (forma/categoria so existem no extrato).
-  assert.match(index, /homeReturnRef\.current = \{\s*monthOffset,\s*walletFilter,\s*methodFilter,\s*categoryFilter,\s*\}/);
+  assert.match(index, /homeReturnRef\.current = \{\s*monthOffset,\s*walletFilter,\s*methodFilter,\s*categoryFilter,\s*dayFilter,\s*\}/);
   for (const restore of [
     "setMonthOffset(saved.monthOffset)",
     "setWalletFilter(saved.walletFilter)",
