@@ -11,6 +11,7 @@ import { useStoic } from "../provider";
 import { useStoicTheme } from "../theme";
 import type { StoicKeyFile, StoicProfile as StoicProfileData } from "../types";
 import { StoicUsername } from "./StoicCrown";
+import { StoicBackupStatus } from "./StoicBackupStatus";
 import { StoicButton } from "./StoicButton";
 import { StoicTextField } from "./StoicTextField";
 
@@ -171,6 +172,7 @@ export function StoicProfile() {
       <Text style={[text, { fontSize: 20 }]}>{t("Perfil")}</Text>
       {profile ? <StoicUsername username={profile.username} isAdmin={profile.isAdmin} verified={profile.verified} verifiedUntil={profile.verifiedUntil} textStyle={text} language={language} /> : null}
       <Text style={[text, { fontSize: 13, opacity: 0.75 }]}>{t("Sessao longa neste aparelho: voce continua logado sem precisar da chave toda hora. Sair revoga esta sessao no servidor.")}</Text>
+      <StoicBackupStatus />
       {avatarUri ? (
         <Image
           source={{ uri: avatarUri, headers: avatarHeaders }}

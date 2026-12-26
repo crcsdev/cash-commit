@@ -40,6 +40,9 @@ export {
 
 export {
   createStoicData,
+  getStoicDataForApp,
+  stoicBackupStatusKey,
+  subscribeStoicDataRegistry,
   type StoicAssetInput,
   type StoicData,
   type StoicDataAssetRef,
@@ -47,6 +50,8 @@ export {
   type StoicDataEnvelope,
   type StoicDataLoadResult,
   type StoicDataOptions,
+  type StoicBackupFailureReason,
+  type StoicBackupStatusRecord,
   type StoicDataState,
   type StoicDataStatus,
   type StoicDownloadedAsset,
@@ -85,6 +90,7 @@ export {
 } from "./theme";
 
 export { StoicAccount, type StoicAccountProps, type StoicSection } from "./components/StoicAccount";
+export { StoicThemeSelector } from "./components/StoicThemeSelector";
 export { StoicCrown, StoicUsername } from "./components/StoicCrown";
 export { StoicName, StoicVerifiedBadge } from "./components/StoicVerified";
 export { isVerified, type Verifiable } from "./verifiedLogic";
@@ -120,6 +126,16 @@ export {
 } from "./i18n";
 export { StoicAvatar, StoicFriends } from "./components/StoicFriends";
 export { StoicProfile } from "./components/StoicProfile";
+export { StoicBackupStatus } from "./components/StoicBackupStatus";
+export {
+  classifyStoicBackupError,
+  deriveStoicBackupDisplay,
+  parseStoicBackupStatusRecord,
+  stoicBackupRetryAction,
+  stoicBackupStatusOnFailure,
+  stoicBackupStatusOnSuccess,
+  type StoicBackupDisplayKind,
+} from "./backupStatusLogic";
 export { StoicTextField } from "./components/StoicTextField";
 
 export type {

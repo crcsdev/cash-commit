@@ -176,8 +176,12 @@ app monta `<StoicAccount initialSection="amigos" />`); deslogado,
   `StoicAccount` — chame também ao abrir o menu do app, se quiser).
   Para isso o `StoicProvider` deve envolver o app inteiro, não só a
   tela da conta.
-- `useStoicTheme()` — tema monospace branco/preto: segue o sistema,
-  `toggleTheme()` troca manualmente e salva a escolha.
+- `useStoicTheme()` — tema monospace branco/preto: a preferência é
+  claro, escuro ou aparelho (`preference`/`setPreference()`); aparelho
+  segue o sistema na hora, manual vence e fica salvo só neste aparelho
+  (nunca sincroniza). `StoicThemeSelector` é o seletor das 3 opções
+  (textos nos 7 idiomas); ele aparece no `StoicAccount`, salvo quando o
+  app hospedeiro passa `hideThemeToggle` porque já manda no tema.
   (`useTheme`/`ThemeProvider` são apelidos, nomes antigos do app STOIC.)
 
 ## Chat entre amigos: `StoicChat`

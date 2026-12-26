@@ -458,5 +458,5 @@ export function useStoicData<T>(options: StoicDataOptions<T> = {}) {
     })();
   }, [data, signedIn]);
 
-  return { ...state, data, save: data.save, load: data.load, check: data.check, flush: data.flush, resolveConflict: data.resolveConflict, downloadAssets: data.downloadAssets };
+  return { ...state, data, save: data.save, load: data.load, check: data.check, flush: data.flush, retryBackup: data.retryBackup, resolveConflict: data.resolveConflict, downloadAssets: data.downloadAssets };
 }

@@ -26,6 +26,7 @@ import { StoicFeedback } from "./StoicFeedback";
 import { StoicFriends } from "./StoicFriends";
 import { StoicProfile } from "./StoicProfile";
 import { StoicTextField } from "./StoicTextField";
+import { StoicThemeSelector } from "./StoicThemeSelector";
 import { StoicVerifiedBadge } from "./StoicVerified";
 
 export type StoicSection = "conta" | "amigos" | "perfil" | "feedback";
@@ -56,8 +57,9 @@ export type StoicAccountProps = {
   /** Esconde o titulo interno "Conta STOIC" quando o app ja mostra o
    *  nome no popup que envolve o container (sem descricao duplicada). */
   hideTitle?: boolean;
-  /** Esconde o botao "[ tema claro/escuro ]" quando o app hospedeiro
-   *  ja manda no tema (ex.: CALC, cuja cor vem do tema do app). */
+  /** Esconde o seletor de tema (claro/escuro/aparelho) quando o app
+   *  hospedeiro ja manda no tema (ex.: CALC e HIDRATE.SE, cuja cor
+   *  vem do tema do app). Sem esconder, as 3 opcoes aparecem. */
   hideThemeToggle?: boolean;
   style?: ViewStyle;
 };
@@ -84,7 +86,7 @@ export function StoicAccount({
   } = useStoic();
   const t = (pt: string, vars?: Record<string, string | number>) =>
     kitTranslate(language, pt, vars);
-  const { colors, spacing, radius, fontFamily, isDark, toggleTheme } = useStoicTheme();
+  const { colors, spacing, radius, fontFamily } = useStoicTheme();
   const [section, setSection] = useState<StoicSection>(initialSection);
 
   // Abrir a conta também atualiza nome/foto que o app reflete fora daqui.
@@ -177,15 +179,7 @@ export function StoicAccount({
     >
       <View style={styles.headerRow}>
         {hideTitle ? <View /> : <Text style={[text, { fontSize: 20 }]}>{t("Conta STOIC")}</Text>}
-        {hideThemeToggle ? null : (
-        <Pressable
-          accessibilityRole="button"
-          onPress={toggleTheme}
-          style={[styles.themeBtn, { borderColor: colors.border, borderRadius: radius.pill }]}
-        >
-          <Text style={text}>{t(isDark ? "[ tema claro ]" : "[ tema escuro ]")}</Text>
-        </Pressable>
-        )}
+        {hideThemeToggle ? null : <StoicThemeSelector language={language} />}
       </View>
 
       {visibleSections.length > 1 ? (
@@ -292,11 +286,11 @@ const styles = StyleSheet.create({
   center: { alignItems: "center", paddingVertical: 32 },
   headerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
-  themeBtn: { borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
   tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   tab: {
     flexGrow: 1,

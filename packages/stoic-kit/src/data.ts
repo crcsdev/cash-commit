@@ -26,7 +26,20 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
+import {
+  parseStoicBackupStatusRecord,
+  stoicBackupRetryAction,
+  stoicBackupStatusOnFailure,
+  stoicBackupStatusOnSuccess,
+  type StoicBackupFailureReason,
+  type StoicBackupStatusRecord,
+} from "./backupStatusLogic";
 import type { StoicClient } from "./client";
+
+export type {
+  StoicBackupFailureReason,
+  StoicBackupStatusRecord,
+} from "./backupStatusLogic";
 import {
   decideStoicDataLoad,
   isRemoteDivergent,
@@ -63,6 +76,13 @@ export type StoicDataState<T> = {
   pendingSince: string | null;
   conflict: StoicDataConflict<T> | null;
   error: string | null;
+  /** Inicio da falha atual do backup (persistido por app), ou
+   *  null se o ultimo backup subiu. E o "falhando desde DD/MM"
+   *  do perfil: recusa nunca fica em silencio. */
+  failingSince: string | null;
+  /** Motivo simples da falha atual (sem conexao, cota cheia,
+   *  servidor recusou), ou null sem falha. */
+  failureReason: StoicBackupFailureReason | null;
 };
 
 export type StoicDataLoadResult<T> =
@@ -134,6 +154,10 @@ export type StoicData<T> = {
   /** Sobe agora o que estiver pendente. false = nao subiu (sem login,
    *  conflito ou erro); o pendente continua guardado. */
   flush: (options?: { force?: boolean }) => Promise<boolean>;
+  /** Botao "Tentar de novo" do status de backup: sobe o pendente
+   *  ou, sem pendente, confere o servidor e sobe o que faltar.
+   *  Conflito nao e resolvido aqui (quem decide e a pessoa). */
+  retryBackup: () => Promise<boolean>;
   /** Resolve o conflito: "remote" devolve os dados do servidor para o
    *  app aplicar; "local" sobe os dados locais por cima (escolha do
    *  usuario, nunca automatica). */
@@ -162,6 +186,32 @@ type RemoteFile = { id: string; name: string; appId?: string; deletedAt?: string
 
 const HOUR_MS = 60 * 60 * 1000;
 
+// Registro por app da instancia de backup viva: o StoicProfile
+// (componente compartilhado) nao recebe a instancia do app, entao
+// le daqui para mostrar a linha de status. App sem backup nao
+// registra nada e o perfil nao mostra linha nenhuma.
+const dataRegistry = new Map<string, StoicData<unknown>>();
+const registryListeners = new Set<() => void>();
+
+export function getStoicDataForApp(
+  appId: string,
+): StoicData<unknown> | null {
+  return dataRegistry.get(appId) ?? null;
+}
+
+export function subscribeStoicDataRegistry(
+  listener: () => void,
+): () => void {
+  registryListeners.add(listener);
+  return () => registryListeners.delete(listener);
+}
+
+/** Chave do registro persistido de status (ultimo sucesso +
+ *  inicio da falha) de um app, para quem le sem instancia viva. */
+export function stoicBackupStatusKey(appId: string): string {
+  return `@stoic/data/${appId}/backup_status`;
+}
+
 export function createStoicData<T>(
   client: StoicClient,
   options: StoicDataOptions<T> = {},
@@ -171,6 +221,7 @@ export function createStoicData<T>(
   const fileName = options.fileName ?? "data.json";
   const deviceKey = `@stoic/data/${appId}/device_id`;
   const pendingKey = `@stoic/data/${appId}/pending_since`;
+  const backupStatusKey = stoicBackupStatusKey(appId);
   const metaKey = (username: string) =>
     `@stoic/data/${appId}/${username}/meta`;
 
@@ -180,6 +231,8 @@ export function createStoicData<T>(
     pendingSince: null,
     conflict: null,
     error: null,
+    failingSince: null,
+    failureReason: null,
   };
   const listeners = new Set<() => void>();
   let pendingData: T | undefined;
@@ -223,6 +276,58 @@ export function createStoicData<T>(
     AsyncStorage.setItem(metaKey(username), JSON.stringify(meta)).catch(
       () => {},
     );
+
+  // ----- Status visivel do backup (persistido por app) -----
+
+  let backupRecord: StoicBackupStatusRecord = {
+    lastSuccessAt: null,
+    failingSince: null,
+    failureReason: null,
+  };
+
+  const persistBackupRecord = () =>
+    AsyncStorage.setItem(backupStatusKey, JSON.stringify(backupRecord)).catch(
+      () => {},
+    );
+
+  /** Sucesso de verdade (subiu ou adotou o do servidor): limpa a
+   *  falha e guarda a hora. Devolve o patch de estado. */
+  const recordBackupSuccess = (nowIso: string) => {
+    backupRecord = stoicBackupStatusOnSuccess(backupRecord, nowIso);
+    void persistBackupRecord();
+    return { failingSince: null, failureReason: null } as const;
+  };
+
+  /** Recusa/falha ao salvar: guarda inicio (sem reiniciar se ja
+   *  estava falhando) e motivo simples. Devolve o patch. */
+  const recordBackupFailure = (err: unknown) => {
+    backupRecord = stoicBackupStatusOnFailure(
+      backupRecord,
+      err,
+      new Date().toISOString(),
+    );
+    void persistBackupRecord();
+    return {
+      failingSince: backupRecord.failingSince,
+      failureReason: backupRecord.failureReason,
+    } as const;
+  };
+
+  const loadBackupRecord = async () => {
+    const raw = await AsyncStorage.getItem(backupStatusKey).catch(() => null);
+    backupRecord = parseStoicBackupStatusRecord(raw);
+    setState({
+      failingSince: backupRecord.failingSince,
+      failureReason: backupRecord.failureReason,
+      ...(backupRecord.lastSuccessAt && !state.lastSyncedAt
+        ? { lastSyncedAt: backupRecord.lastSuccessAt }
+        : {}),
+    });
+    return backupRecord;
+  };
+  // Ao criar a instancia, o status guardado ja aparece no perfil
+  // mesmo antes de qualquer tentativa nesta sessao.
+  void loadBackupRecord();
 
   const markPending = async () => {
     if (!state.pendingSince) {
@@ -333,9 +438,12 @@ export function createStoicData<T>(
         message?: string;
       };
       if (!response.ok || !data.id) {
-        throw new Error(
+        const error = new Error(
           data.error || data.message || `Upload falhou (${response.status})`,
-        );
+        ) as Error & { status?: number; code?: string };
+        error.status = response.status;
+        error.code = (data as { code?: string }).code;
+        throw error;
       }
       return data.id;
     } finally {
@@ -514,9 +622,15 @@ export function createStoicData<T>(
               lastSyncedAt: now,
               conflict: null,
               error: null,
+              ...recordBackupSuccess(now),
             });
           } else {
-            setState({ status: "pending", lastSyncedAt: now, conflict: null });
+            setState({
+              status: "pending",
+              lastSyncedAt: now,
+              conflict: null,
+              ...recordBackupSuccess(now),
+            });
             schedule();
           }
           return true;
@@ -574,10 +688,16 @@ export function createStoicData<T>(
             lastSyncedAt: now,
             conflict: null,
             error: null,
+            ...recordBackupSuccess(now),
           });
         } else {
           // Alterou durante o upload: continua pendente e reagenda.
-          setState({ status: "pending", lastSyncedAt: now, conflict: null });
+          setState({
+            status: "pending",
+            lastSyncedAt: now,
+            conflict: null,
+            ...recordBackupSuccess(now),
+          });
           schedule();
         }
         return true;
@@ -585,6 +705,7 @@ export function createStoicData<T>(
         setState({
           status: "error",
           error: err instanceof Error ? err.message : "Erro ao sincronizar.",
+          ...recordBackupFailure(err),
         });
         return false;
       } finally {
@@ -641,6 +762,7 @@ export function createStoicData<T>(
             lastSyncedAt: now,
             conflict: null,
             error: null,
+            ...recordBackupSuccess(now),
           });
           kind = "up-to-date";
         }
@@ -661,13 +783,26 @@ export function createStoicData<T>(
         return { kind, envelope: remote.envelope };
       }
       if (kind === "up-to-date" && !state.pendingSince) {
-        setState({ status: "synced", conflict: null });
+        // Servidor alcancavel e nada pendente: nao esta falhando.
+        const now = new Date().toISOString();
+        setState({
+          status: "synced",
+          conflict: null,
+          error: null,
+          ...(state.failingSince ? recordBackupSuccess(now) : {}),
+        });
       }
       return { kind, envelope: remote.envelope };
     } catch (err) {
+      // Conferir falhou: so vira "backup falhando" se ha algo
+      // pendente para subir (ou ja estava falhando). Sem pendente,
+      // o backup salvo continua salvo e a linha mostra a hora dele.
       setState({
         status: "error",
         error: err instanceof Error ? err.message : "Erro ao sincronizar.",
+        ...(state.pendingSince || state.failingSince
+          ? recordBackupFailure(err)
+          : {}),
       });
       return { kind: "empty" };
     }
@@ -692,6 +827,7 @@ export function createStoicData<T>(
               err instanceof Error
                 ? err.message
                 : "Erro ao baixar os arquivos do outro aparelho.",
+            ...recordBackupFailure(err),
           });
           return null;
         }
@@ -703,7 +839,13 @@ export function createStoicData<T>(
         lastSyncedAt: now,
       });
       await clearPending();
-      setState({ status: "synced", lastSyncedAt: now, conflict: null, error: null });
+      setState({
+        status: "synced",
+        lastSyncedAt: now,
+        conflict: null,
+        error: null,
+        ...recordBackupSuccess(now),
+      });
       return conflict.remote.data;
     }
     setState({ conflict: null });
@@ -729,16 +871,21 @@ export function createStoicData<T>(
       return state;
     }
     const meta = await readMeta(username ?? "session");
+    await loadBackupRecord();
     setState({
       pendingSince,
-      lastSyncedAt: meta.lastSyncedAt,
+      lastSyncedAt: meta.lastSyncedAt ?? backupRecord.lastSuccessAt,
+      failingSince: backupRecord.failingSince,
+      failureReason: backupRecord.failureReason,
       status: state.conflict
         ? "conflict"
-        : pendingSince
-          ? "pending"
-          : meta.lastSyncedAt
-            ? "synced"
-            : "idle",
+        : backupRecord.failingSince
+          ? "error"
+          : pendingSince
+            ? "pending"
+            : meta.lastSyncedAt || backupRecord.lastSuccessAt
+              ? "synced"
+              : "idle",
     });
     return state;
   }
@@ -752,11 +899,30 @@ export function createStoicData<T>(
     void flush();
   }, HOUR_MS);
 
-  return {
+  async function retryBackup(): Promise<boolean> {
+    const action = stoicBackupRetryAction({
+      status: state.status,
+      lastSyncedAt: state.lastSyncedAt,
+      pendingSince: state.pendingSince,
+      failingSince: state.failingSince,
+      failureReason: state.failureReason,
+      hasConflict: state.conflict !== null,
+    });
+    if (action === "none") return false;
+    if (action === "flush") return flush();
+    const result = await load();
+    if (result.kind === "signed-out") return false;
+    if (state.conflict) return false;
+    if (state.pendingSince || options.getData) return flush();
+    return state.status !== "error";
+  }
+
+  const api: StoicData<T> = {
     save,
     load,
     check: load,
     flush,
+    retryBackup,
     resolveConflict,
     downloadAssets,
     refresh,
@@ -776,6 +942,13 @@ export function createStoicData<T>(
       if (timer) clearTimeout(timer);
       clearInterval(hourlyTimer);
       listeners.clear();
+      if (dataRegistry.get(appId) === (api as StoicData<unknown>)) {
+        dataRegistry.delete(appId);
+        registryListeners.forEach((listener) => listener());
+      }
     },
   };
+  dataRegistry.set(appId, api as StoicData<unknown>);
+  registryListeners.forEach((listener) => listener());
+  return api;
 }
